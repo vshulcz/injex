@@ -54,6 +54,47 @@ def build_container() -> Container:
     return container
 ```
 
+### Troubleshooting a missing registration
+
+Try running this with a fresh container.
+
+```python
+from injex import Container
+
+
+class Dependency:
+    pass
+
+
+class Service:
+    def __init__(self, dependency: Dependency):
+        self.dependency = dependency
+
+
+container = Container()
+container.add_transient(Service)
+container.assert_valid()
+```
+
+`ContainerValidationException` identifies the registered service, the
+constructor parameter and the type Injex could not resolve.
+
+```text
+Container validation failed with 1 error(s):
+- Service: Dependency 'dependency' is not registered: Dependency. Resolution path: Service -> dependency.
+```
+
+`Service` is already registered. Its annotation tells Injex which type to
+look up, but there is no registration for `Dependency`. Register it on the
+same container before validating again.
+
+```python
+container.add_singleton(Dependency)
+container.assert_valid()
+```
+
+The check now passes without creating either object.
+
 ## What validation checks
 
 - Missing constructor annotations.
