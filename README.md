@@ -5,16 +5,17 @@
 [![Downloads](https://static.pepy.tech/badge/injex/month)](https://pepy.tech/project/injex)
 [![Coverage](https://codecov.io/gh/vshulcz/injex/branch/main/graph/badge.svg)](https://codecov.io/gh/vshulcz/injex)
 [![Python](https://img.shields.io/badge/python-3.10%E2%80%933.14-blue)](https://pypi.org/project/injex/)
-[![License](https://img.shields.io/github/license/vshulcz/injex.svg)](./LICENSE)
+[![License](https://img.shields.io/github/license/vshulcz/injex.svg)](https://github.com/vshulcz/injex/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vshulcz/injex/badge)](https://scorecard.dev/viewer/?uri=github.com/vshulcz/injex)
 
-**Tiny typed dependency injection for Python that catches missing dependencies and
-cycles _before_ your app starts — with zero runtime dependencies.**
+**One typed service graph for FastAPI, workers, CLIs, and tests. Catches missing
+dependencies, cycles, and captive scoped dependencies in CI before anything starts,
+with zero runtime dependencies.**
 
-You wire one service graph at startup, validate it in a single call, then reuse it
-from FastAPI, Django, Starlette, Litestar, Flask, aiohttp, Celery and other
-workers, CLIs, and tests. Application classes stay plain: normal constructors,
-normal type hints, no decorators.
+Wire your services once at the composition root, validate the graph without
+constructing any clients or pools, then reuse that graph across HTTP routes,
+background jobs, CLI commands, and pytest. Domain classes stay plain Python: normal
+constructors, normal type hints, no Injex imports or decorators.
 
 ![Injex validates the dependency graph before startup](https://raw.githubusercontent.com/vshulcz/injex/main/site/assets/validate-demo.gif)
 
@@ -22,49 +23,64 @@ normal type hints, no decorators.
 pip install injex
 ```
 
-## Quick start
+## Catch a broken graph in 60 seconds
 
 ```python
+# bootstrap.py
 from injex import Container
 
 
-class UserRepository:
-    def save(self, email: str) -> int:
-        return 42
+class Mailer:
+    def send(self, email: str, text: str) -> None:
+        print(f"Sent to {email}: {text}")
 
 
-class EmailSender:
-    def send_welcome(self, email: str) -> None:
-        print(f"Welcome, {email}")
+class SendReceipt:
+    def __init__(self, mailer: Mailer):
+        self.mailer = mailer
+
+    def execute(self, email: str) -> None:
+        self.mailer.send(email, "Payment received")
 
 
-class RegisterUser:
-    def __init__(self, repo: UserRepository, email_sender: EmailSender):
-        self.repo = repo
-        self.email_sender = email_sender
-
-    def execute(self, email: str) -> int:
-        user_id = self.repo.save(email)
-        self.email_sender.send_welcome(email)
-        return user_id
-
-
-container = Container()
-container.add_singleton(UserRepository)
-container.add_singleton(EmailSender)
-container.add_transient(RegisterUser)
-
-container.assert_valid()  # fail fast if the graph is incomplete
-
-container.resolve(RegisterUser).execute("ada@example.com")
+def build_container() -> Container:
+    c = Container()
+    c.add_transient(SendReceipt)
+    # c.add_singleton(Mailer)  # uncomment after the first check
+    return c
 ```
+
+Run the CI gate without opening any socket, pool, or service:
+
+```bash
+python -m injex check bootstrap:build_container
+# FAIL: bootstrap:build_container — 1 error(s):
+#   - SendReceipt: Dependency 'mailer' is not registered: Mailer. Resolution path: SendReceipt -> mailer.
+# (exits 1)
+```
+
+Uncomment `c.add_singleton(Mailer)` and run it again:
+
+```bash
+python -m injex check bootstrap:build_container
+# OK: bootstrap:build_container — dependency graph is valid
+# (exits 0)
+
+# Machine-readable JSON for CI pipelines:
+python -m injex check bootstrap:build_container --format json
+```
+
+Then reuse `build_container()` from your API, worker, CLI, or tests. See the
+complete runnable
+[shared FastAPI + worker + pytest example](https://github.com/vshulcz/injex/tree/main/examples/shared_graph).
 
 ## What makes it different
 
-Most small DI containers stop at "resolve a graph." Injex's distinctive feature is
-that it can **check the whole graph without constructing anything**, so missing
-registrations, missing annotations, and cycles surface at startup or in CI — not on
-the first request or background job.
+Most small DI containers stop at "resolve a graph." Injex can **check the whole
+graph without constructing anything**, catching missing registrations, missing
+annotations, cycles, and captive dependencies (such as a singleton holding a scoped
+session or request context) at startup or in CI rather than on the first request or
+background job.
 
 ```python
 errors = container.validate()       # list of problems, nothing constructed
@@ -104,7 +120,7 @@ with container.override(EmailSender, instance=fake_sender):
     container.resolve(RegisterUser).execute("test@example.com")
 ```
 
-See the [tutorial](./docs/tutorial.md) for factories, named registrations,
+See the [tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) for factories, named registrations,
 `resolve_all()`, optional dependencies, and property injection.
 
 ## Wire functions, not just classes
@@ -188,24 +204,37 @@ Injex resolves async dependencies too. Register an `async def` factory or an
 async-generator resource and resolve it through `aresolve()` / `ascope()`:
 
 ```python
-async def db_session(settings: Settings):  # async-generator resource
-    pool = await open_pool(settings.database_url)
+async def open_pool(settings: Settings):  # singleton resource, closed on aclose()
+    pool = await create_pool(settings.database_url)
     try:
         yield pool
     finally:
-        await pool.aclose()  # finalized when the scope exits
+        await pool.aclose()
 
-container.add_scoped_factory(Pool, db_session)
+async def db_session(pool: Pool):  # scoped resource per request or job
+    session = await pool.acquire()
+    try:
+        yield session
+    except Exception:
+        await session.rollback()
+        raise
+    else:
+        await session.commit()
+    finally:
+        await session.aclose()
+
+container.add_singleton_factory(Pool, open_pool)
+container.add_scoped_factory(Session, db_session)
 
 async with container.ascope() as scope:
-    pool = await scope.aresolve(Pool)
+    session = await scope.aresolve(Session)
 ```
 
 Resources are finalized LIFO via the standard library's `AsyncExitStack` (still
 zero runtime deps). The sync `resolve()` raises `AsyncResolutionRequiredException`
 if the graph needs async work, so you never silently get an un-awaited object. See
-[async resolution](./docs/async.md) and the
-[FastAPI example](./examples/fastapi_async.py).
+[async resolution](https://github.com/vshulcz/injex/blob/main/docs/async.md) and the
+[FastAPI example](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py).
 
 ## Scope and non-goals
 
@@ -217,7 +246,7 @@ Injex stays small on purpose. Its one deliberate non-goal:
   `Annotated[str, Named("database_url")]`). Loading and coercing config from
   env/files is left to tools built for it (`pydantic-settings`).
 
-Framework wiring it *does* do: [`injex.ext.fastapi`](./docs/fastapi-depends.md)
+Framework wiring it *does* do: [`injex.ext.fastapi`](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md)
 injects services into FastAPI routes, and `container.call(fn, ...)` injects into
 any function — Typer/Click commands, workers, message handlers.
 
@@ -244,7 +273,7 @@ uv run --with punq --with lagom --with dependency-injector --with wireup --with 
   python benchmarks/resolve_graph.py
 ```
 
-See [performance notes](./docs/performance.md) for the full table and method.
+See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performance.md) for the full table and method.
 
 ## How it fits
 
@@ -280,8 +309,8 @@ flowchart LR
 
 This table contrasts Injex with the minimal containers. For an honest head-to-head
 with the modern full-featured ones — **dishka** and **Wireup** — see
-[compared to larger DI frameworks](./docs/di-frameworks.md) and the
-[comparison guide](./docs/comparison.md).
+[compared to larger DI frameworks](https://github.com/vshulcz/injex/blob/main/docs/di-frameworks.md) and the
+[comparison guide](https://github.com/vshulcz/injex/blob/main/docs/comparison.md).
 
 ## API at a glance
 
@@ -303,28 +332,30 @@ with the modern full-featured ones — **dishka** and **Wireup** — see
 
 ## Documentation
 
-- [Docs site](https://vshulcz.github.io/injex/) · [Tutorial](./docs/tutorial.md) ·
-  [API reference](./docs/api.md)
-- [Validation guide](./docs/validation.md) ·
-  [Comparison](./docs/comparison.md) ·
-  [vs FastAPI Depends](./docs/fastapi-depends.md)
-- [Recipes](./docs/recipes.md) ·
-  [Migrating from a factories module](./docs/migrating-from-factories.md) ·
-  [Performance](./docs/performance.md)
+- [Docs site](https://vshulcz.github.io/injex/) ·
+  [Tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) ·
+  [API reference](https://github.com/vshulcz/injex/blob/main/docs/api.md)
+- [Validation guide](https://github.com/vshulcz/injex/blob/main/docs/validation.md) ·
+  [Comparison](https://github.com/vshulcz/injex/blob/main/docs/comparison.md) ·
+  [vs FastAPI Depends](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md)
+- [Recipes](https://github.com/vshulcz/injex/blob/main/docs/recipes.md) ·
+  [Migrating from a factories module](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-factories.md) ·
+  [Performance](https://github.com/vshulcz/injex/blob/main/docs/performance.md)
 - Examples:
-  [clean architecture](./examples/clean_architecture.py),
-  [FastAPI integration](./examples/fastapi_ext.py),
-  [CLI injection](./examples/cli_injection.py),
-  [config injection](./examples/config_injection.py),
-  [async FastAPI](./examples/fastapi_async.py),
-  [testing](./examples/testing.py),
-  [scopes](./examples/scoped.py)
+  [shared FastAPI + worker + tests](https://github.com/vshulcz/injex/tree/main/examples/shared_graph),
+  [clean architecture](https://github.com/vshulcz/injex/blob/main/examples/clean_architecture.py),
+  [FastAPI integration](https://github.com/vshulcz/injex/blob/main/examples/fastapi_ext.py),
+  [CLI injection](https://github.com/vshulcz/injex/blob/main/examples/cli_injection.py),
+  [config injection](https://github.com/vshulcz/injex/blob/main/examples/config_injection.py),
+  [async FastAPI](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py),
+  [testing](https://github.com/vshulcz/injex/blob/main/examples/testing.py),
+  [scopes](https://github.com/vshulcz/injex/blob/main/examples/scoped.py)
 
 ## Contributing
 
 Contributions are welcome when they keep the API small, tested, and dependency-free.
 Useful changes usually improve documentation, typing, examples, or narrow edge cases.
-See [CONTRIBUTING.md](./CONTRIBUTING.md).
+See [CONTRIBUTING.md](https://github.com/vshulcz/injex/blob/main/CONTRIBUTING.md).
 
 Thanks to [Muhammad Saqib Atif](https://github.com/msaqibatifj),
 [mahek](https://github.com/mahek56),
