@@ -395,6 +395,70 @@ class Container:
                 removed[instance_key] = self._singletons.pop(instance_key)
         return removed
 
+    def _evict_singletons_affected_by(
+        self, target_key: tuple[type | str, str | None]
+    ) -> None:
+        for instance_key in list(self._singletons):
+            cached_key, registration = instance_key
+            if cached_key == target_key or self._registration_depends_on(
+                registration, target_key, set()
+            ):
+                self._singletons.pop(instance_key, None)
+
+    def _registration_depends_on(
+        self,
+        registration: Registration,
+        target_key: tuple[type | str, str | None],
+        seen: set[int],
+    ) -> bool:
+        reg_id = id(registration)
+        if reg_id in seen:
+            return False
+        seen.add(reg_id)
+
+        dep_plans: list[Any] = []
+        if registration.kind == RegistrationType.SERVICE:
+            if registration.implementation is None:
+                return False
+            try:
+                plan = self._get_service_plan(registration)
+            except Exception:
+                return False
+            dep_plans.extend(plan.dependencies)
+            dep_plans.extend(plan.property_dependencies)
+        elif registration.kind == RegistrationType.FACTORY:
+            if registration.factory is None:
+                return False
+            try:
+                factory_plan = self._get_factory_plan(registration)
+            except Exception:
+                return False
+            dep_plans.extend(factory_plan.dependencies)
+        else:
+            return False
+
+        for dep in dep_plans:
+            if dep.inject_container or dep.dependency_key is None:
+                continue
+            dep_key = dep.dependency_key
+            if dep_key == target_key:
+                return True
+            regs = self._registrations.get(dep_key)
+            if not regs and isinstance(dep_key[0], str):
+                fallback_key = (
+                    self._get_validation_key(dep_key[0])[0],
+                    dep_key[1],
+                )
+                if fallback_key == target_key:
+                    return True
+                regs = self._registrations.get(fallback_key)
+            if not regs:
+                continue
+            for child in regs:
+                if self._registration_depends_on(child, target_key, seen):
+                    return True
+        return False
+
     @overload
     def resolve(self, interface: type[T], name: str | None = None) -> T: ...
     @overload
@@ -742,7 +806,8 @@ class Container:
                 dep_name = _describe_service(key[0])
                 if key[1] is not None:
                     dep_name += f" named '{key[1]}'"
-                chain = " -> ".join(_describe_service(item[0]) for item in (*path, key))
+                chain_items = tuple(_describe_service(item[0]) for item in (*path, key))
+                chain = " -> ".join(chain_items)
                 return [
                     ValidationError(
                         singleton_owner[0],
@@ -754,6 +819,8 @@ class Container:
                             "as scoped or transient, or pass per-scope data to "
                             "its methods."
                         ),
+                        code="captive_dependency",
+                        path=chain_items,
                     )
                 ]
 
@@ -764,13 +831,14 @@ class Container:
 
         if key in path:
             cycle = [*path, key]
+            cycle_items = tuple(_describe_service(item[0]) for item in cycle)
             return [
                 ValidationError(
                     key[0],
                     key[1],
-                    "Cyclic dependency detected: "
-                    + " -> ".join(_describe_service(item[0]) for item in cycle)
-                    + ".",
+                    "Cyclic dependency detected: " + " -> ".join(cycle_items) + ".",
+                    code="cyclic_dependency",
+                    path=cycle_items,
                 )
             ]
 
@@ -782,7 +850,11 @@ class Container:
             if registration.implementation is None:
                 return [
                     ValidationError(
-                        key[0], key[1], "Service registration has no implementation."
+                        key[0],
+                        key[1],
+                        "Service registration has no implementation.",
+                        code="invalid_registration",
+                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
                     )
                 ]
             return self._validate_class(
@@ -795,7 +867,13 @@ class Container:
         if registration.kind == RegistrationType.FACTORY:
             if registration.factory is None:
                 return [
-                    ValidationError(key[0], key[1], "Factory registration is empty.")
+                    ValidationError(
+                        key[0],
+                        key[1],
+                        "Factory registration is empty.",
+                        code="invalid_registration",
+                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
+                    )
                 ]
             return self._validate_callable(
                 registration.factory,
@@ -804,7 +882,15 @@ class Container:
                 singleton_owner=next_singleton_owner,
             )
 
-        return [ValidationError(key[0], key[1], "Registration kind is not supported.")]
+        return [
+            ValidationError(
+                key[0],
+                key[1],
+                "Registration kind is not supported.",
+                code="invalid_registration",
+                path=tuple(_describe_service(item[0]) for item in (*path, key)),
+            )
+        ]
 
     def _validate_class(
         self,
@@ -835,6 +921,8 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Cannot read type hints for injected property '{name}': {exc}",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
@@ -845,6 +933,8 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Injected property '{name}' has no return type annotation.",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
@@ -873,7 +963,11 @@ class Container:
         except Exception as exc:
             return [
                 ValidationError(
-                    source_key[0], source_key[1], f"Cannot inspect dependencies: {exc}"
+                    source_key[0],
+                    source_key[1],
+                    f"Cannot inspect dependencies: {exc}",
+                    code="invalid_registration",
+                    path=tuple(_describe_service(item[0]) for item in path),
                 )
             ]
         try:
@@ -892,6 +986,8 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Missing type annotation for dependency '{name}'.",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
@@ -942,6 +1038,8 @@ class Container:
                     source_key[1],
                     f"Dependency '{dependency_name}' is not registered: {described}.",
                     detail=f"{trail}{hint}",
+                    code="missing_dependency",
+                    path=tuple(_describe_service(item[0]) for item in path),
                 )
             ]
 
@@ -1794,32 +1892,34 @@ class Container:
     ) -> Any:
         # asyncio is single-threaded, so reserving the in-flight task before the
         # first await is atomic: a coroutine that arrives while a build is pending
-        # awaits the same task instead of starting its own.
-        pending = self._async_inflight.get(instance_key)
-        task: asyncio.Future[Any]
-        if pending is None:
-            task = asyncio.ensure_future(
-                self._acreate_instance_from_registration(
-                    registration, scope, resolving, singleton=True
-                )
-            )
+        # awaits the same shielded task instead of starting its own. Shielding
+        # prevents cancelling one waiter from aborting the shared build for others.
+        task = self._async_inflight.get(instance_key)
+        if task is None:
+
+            async def _build() -> Any:
+                try:
+                    instance = await self._acreate_instance_from_registration(
+                        registration, scope, resolving, singleton=True
+                    )
+                finally:
+                    self._async_inflight.pop(instance_key, None)
+                self._singletons[instance_key] = instance
+                if registration.is_resource:
+                    self._async_resource_keys.add(instance_key)
+                elif registration.is_sync_resource:
+                    self._sync_resource_keys.add(instance_key)
+                return instance
+
+            def _consume_unretrieved(done: asyncio.Future[Any]) -> None:
+                if not done.cancelled():
+                    done.exception()
+
+            task = asyncio.ensure_future(_build())
+            task.add_done_callback(_consume_unretrieved)
             self._async_inflight[instance_key] = task
-            owner = True
-        else:
-            task = pending
-            owner = False
-        try:
-            instance = await task
-        finally:
-            if owner:
-                self._async_inflight.pop(instance_key, None)
-        if owner:
-            self._singletons[instance_key] = instance
-            if registration.is_resource:
-                self._async_resource_keys.add(instance_key)
-            elif registration.is_sync_resource:
-                self._sync_resource_keys.add(instance_key)
-        return instance
+
+        return await asyncio.shield(task)
 
     async def _acreate_instance_from_registration(
         self,
