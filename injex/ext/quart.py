@@ -31,9 +31,7 @@ def setup_injex(app: Quart, container: Container) -> None:
 
     @app.before_request
     async def _open_scope() -> None:
-        scope = container.ascope(
-            context={Request: request._get_current_object()}  # type: ignore[attr-defined]
-        )
+        scope = container.ascope(context={Request: request._get_current_object()})
         await scope.__aenter__()
         g.injex = scope
 
