@@ -13,7 +13,7 @@ import gc
 import statistics
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,9 +30,13 @@ class ApiClient:
         self.settings = settings
 
 
-class Session:  # request-scoped: one per scope
+class Session:  # request-scoped: one per scope, shared by multiple consumers
     def __init__(self, client: ApiClient):
         self.client = client
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class UserRepository:
@@ -40,9 +44,15 @@ class UserRepository:
         self.session = session
 
 
+class AuditLogger:
+    def __init__(self, session: Session):
+        self.session = session
+
+
 class RegisterUser:
-    def __init__(self, repo: UserRepository):
+    def __init__(self, repo: UserRepository, audit: AuditLogger):
         self.repo = repo
+        self.audit = audit
 
 
 settings = Settings()
@@ -50,16 +60,28 @@ app_client = ApiClient(settings)  # singleton, shared across requests
 
 
 def manual_request() -> RegisterUser:
-    session = Session(app_client)  # one session per request
-    return RegisterUser(UserRepository(session))
+    session = Session(app_client)
+    try:
+        return RegisterUser(UserRepository(session), AuditLogger(session))
+    finally:
+        session.close()
+
+
+def open_session(client: ApiClient) -> Iterator[Session]:
+    session = Session(client)
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 def setup_injex() -> Callable[[], RegisterUser]:
     container = Container()
     container.add_instance(Settings, settings)
     container.add_singleton(ApiClient)
-    container.add_scoped(Session)
+    container.add_scoped_factory(Session, open_session)
     container.add_transient(UserRepository)
+    container.add_transient(AuditLogger)
     container.add_transient(RegisterUser)
     container.assert_valid()
 
@@ -71,14 +93,30 @@ def setup_injex() -> Callable[[], RegisterUser]:
     return request
 
 
+def verify_scoped_invariants(name: str, fn: Callable[[], RegisterUser]) -> None:
+    first = fn()
+    second = fn()
+    assert first is not second, f"{name}: root service must be transient"
+    assert first.repo.session is first.audit.session, (
+        f"{name}: scoped session must be shared within one request"
+    )
+    assert first.repo.session is not second.repo.session, (
+        f"{name}: scoped session must differ across requests"
+    )
+    assert first.repo.session.closed is True, (
+        f"{name}: scoped session must be closed after scope exit"
+    )
+
+
 def bench(
     name: str,
-    fn: Callable[[], object],
+    fn: Callable[[], RegisterUser],
     *,
-    iterations: int = 250_000,
+    iterations: int = 100_000,
     rounds: int = 9,
 ) -> tuple[str, float, float, float]:
-    for _ in range(12_000):
+    verify_scoped_invariants(name, fn)
+    for _ in range(5_000):
         fn()
 
     samples = []
@@ -104,11 +142,19 @@ def main() -> None:
     results = [bench(name, fn) for name, fn in cases]
     baseline = dict((name, median) for name, median, _, _ in results)["manual"]
 
-    print("Per-request scope: open scope + resolve + close")
-    print(f"{'library':<10} {'median µs/op':>14} {'x manual':>10} {'min..max µs':>18}")
+    print(
+        "Per-request scope: open scope + shared session resource "
+        "+ 2 consumers + teardown"
+    )
+    print(
+        f"{'library':<10} {'median µs/op':>14} {'+manual µs':>12} "
+        f"{'x manual':>10} {'min..max µs':>18}"
+    )
     for name, median, min_value, max_value in sorted(results, key=lambda row: row[1]):
+        delta = (median - baseline) / 1000
         print(
-            f"{name:<10} {median / 1000:>14.3f} {median / baseline:>10.2f} "
+            f"{name:<10} {median / 1000:>14.3f} {delta:>+12.3f} "
+            f"{median / baseline:>10.2f} "
             f"{min_value / 1000:>8.3f}..{max_value / 1000:<8.3f}"
         )
 
