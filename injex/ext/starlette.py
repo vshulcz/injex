@@ -19,25 +19,25 @@ A service registered with ``container.add_context(Request)`` receives the live
 
 from __future__ import annotations
 
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import Response
-from starlette.types import ASGIApp
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from injex import Container
 
 
-class InjexMiddleware(BaseHTTPMiddleware):
+class InjexMiddleware:
     """Opens an Injex scope per request on ``request.state.injex`` and finalizes
-    its scoped resources when the response is returned."""
+    its scoped resources when the response finishes."""
 
     def __init__(self, app: ASGIApp, container: Container) -> None:
-        super().__init__(app)
+        self.app = app
         self.container = container
 
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
-        async with self.container.ascope(context={Request: request}) as scope:
-            request.state.injex = scope
-            return await call_next(request)
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope, receive, send)
+        async with self.container.ascope(context={Request: request}) as injex_scope:
+            scope.setdefault("state", {})["injex"] = injex_scope
+            await self.app(scope, receive, send)

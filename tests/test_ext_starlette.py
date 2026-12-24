@@ -62,3 +62,41 @@ def test_scoped_resource_finalized_after_response():
     with _client(container, [Route("/", view)]) as client:
         client.get("/")
     assert events == ["open", "view", "close"]
+
+
+def test_streaming_response_keeps_scope_open_until_last_chunk():
+    from starlette.responses import StreamingResponse
+
+    events: list[str] = []
+
+    class Session:
+        def __init__(self) -> None:
+            self.closed = False
+
+    async def open_session():
+        s = Session()
+        events.append("open")
+        try:
+            yield s
+        finally:
+            s.closed = True
+            events.append("close")
+
+    container = Container()
+    container.add_scoped_factory(Session, open_session)
+
+    async def stream_view(request: Request) -> StreamingResponse:
+        session = await request.state.injex.aresolve(Session)
+
+        async def body():
+            events.append(f"chunk1:{session.closed}")
+            yield b"a"
+            events.append(f"chunk2:{session.closed}")
+            yield b"b"
+
+        return StreamingResponse(body())
+
+    with _client(container, [Route("/stream", stream_view)]) as client:
+        resp = client.get("/stream")
+        assert resp.text == "ab"
+    assert events == ["open", "chunk1:False", "chunk2:False", "close"]

@@ -93,3 +93,71 @@ def test_request_is_injected_from_context():
     with TestClient(app) as client:
         assert client.get("/me", headers={"x-user": "ada"}).json() == {"user": "ada"}
         assert client.get("/me").json() == {"user": "anon"}  # per-request
+
+
+def test_setup_injex_closes_singleton_resources_with_custom_lifespan():
+    from contextlib import asynccontextmanager
+
+    events: list[str] = []
+
+    class Pool:
+        pass
+
+    async def open_pool():
+        events.append("pool-open")
+        try:
+            yield Pool()
+        finally:
+            events.append("pool-close")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        events.append("app-start")
+        try:
+            yield
+        finally:
+            events.append("app-stop")
+
+    container = Container()
+    container.add_singleton_factory(Pool, open_pool)
+
+    app = FastAPI(lifespan=lifespan)
+    setup_injex(app, container)
+
+    @app.get("/pool")
+    async def get_pool(pool: Pool = Provide(Pool)) -> dict[str, bool]:
+        return {"ok": isinstance(pool, Pool)}
+
+    with TestClient(app) as client:
+        assert client.get("/pool").json() == {"ok": True}
+
+    assert events == ["app-start", "pool-open", "app-stop", "pool-close"]
+
+
+def test_sync_generator_resource_works_with_fastapi_provide():
+    events: list[str] = []
+
+    class SyncSession:
+        pass
+
+    def open_sync_session():
+        events.append("open")
+        try:
+            yield SyncSession()
+        finally:
+            events.append("close")
+
+    container = Container()
+    container.add_scoped_factory(SyncSession, open_sync_session)
+
+    app = FastAPI()
+    setup_injex(app, container)
+
+    @app.get("/sync-session")
+    def get_session(session: SyncSession = Provide(SyncSession)) -> dict[str, bool]:
+        return {"ok": isinstance(session, SyncSession)}
+
+    with TestClient(app) as client:
+        assert client.get("/sync-session").json() == {"ok": True}
+
+    assert events == ["open", "close"]
