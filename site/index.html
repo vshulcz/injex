@@ -86,19 +86,19 @@
     <main id="content">
       <section id="top" class="hero section">
         <div class="hero-copy">
-          <p class="eyebrow">Zero dependencies · typed wiring · no framework lock-in</p>
-          <h1>Small typed dependency injection for Python.</h1>
+          <p class="eyebrow">Zero dependencies · CI graph check · no framework lock-in</p>
+          <h1>One validated service graph for Python APIs, workers, and CLIs.</h1>
           <p class="lead">
             Injex keeps application wiring explicit with normal type hints,
-            scoped lifetimes, test overrides, and graph validation before startup.
-            One validated graph backs FastAPI, Django, Starlette, Litestar, Flask,
-            aiohttp, Celery workers, CLIs, and tests.
+            scoped resources, isolated test overrides, and graph validation before startup.
+            Catch missing registrations, cycles, and captive dependencies in CI without
+            opening a database pool or HTTP client.
           </p>
           <div class="hero-badges" aria-label="Project strengths">
             <span class="badge">Python 3.10–3.14</span>
             <span class="badge">PEP 561 typed</span>
             <span class="badge">No runtime deps</span>
-            <span class="badge">0.333 µs/op benchmark</span>
+            <span class="badge">CI graph check</span>
           </div>
           <div class="actions">
             <a class="primary" href="./docs/getting-started.html">Start in 2 minutes</a>
@@ -145,8 +145,26 @@
       <section class="strip section" aria-label="Project highlights">
         <div><strong>0</strong><span>runtime dependencies</span></div>
         <div><strong>3</strong><span>lifetimes: singleton, transient, scoped</span></div>
-        <div><strong>0.333 µs</strong><span>median resolve benchmark</span></div>
+        <div><strong>injex check</strong><span>CI graph guard without construction</span></div>
         <div><strong>typed</strong><span>constructor injection from annotations</span></div>
+      </section>
+
+      <section id="why" class="section split">
+        <div>
+          <p class="eyebrow">Why it exists</p>
+          <h2>Keep construction at the edge.</h2>
+        </div>
+        <div>
+          <p>
+            Small Python apps often start with direct constructor calls. That is
+            the right default. Injex becomes useful when the same service graph is
+            repeated across API startup, CLI commands, workers, and tests.
+          </p>
+          <p>
+            Keep one composition root. Keep application code framework-agnostic.
+            Validate the graph before real services are created.
+          </p>
+        </div>
       </section>
 
       <section id="performance" class="section benchmark-showcase">
@@ -160,8 +178,7 @@
           </p>
           <p>
             On this synthetic benchmark, Injex resolves the graph in
-            <strong>0.333 µs/op</strong>, ahead of Wireup same-scope on the same
-            machine while staying zero-dependency and explicit.
+            <strong>0.333 µs/op</strong>, staying zero-dependency and explicit.
           </p>
           <div class="actions">
             <a href="./docs/performance.html">Read performance notes</a>
@@ -184,24 +201,6 @@
           </div>
           <p>
             Median µs/op. Smaller is better. Synthetic graph; measure your own app.
-          </p>
-        </div>
-      </section>
-
-      <section id="why" class="section split">
-        <div>
-          <p class="eyebrow">Why it exists</p>
-          <h2>Keep construction at the edge.</h2>
-        </div>
-        <div>
-          <p>
-            Small Python apps often start with direct constructor calls. That is
-            the right default. Injex becomes useful when the same service graph is
-            repeated across API startup, CLI commands, workers, and tests.
-          </p>
-          <p>
-            Keep one composition root. Keep application code framework-agnostic.
-            Validate the graph before real services are created.
           </p>
         </div>
       </section>
