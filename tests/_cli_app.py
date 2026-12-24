@@ -32,4 +32,28 @@ def make_container() -> Container:
     return container
 
 
+class RequestSession: ...
+
+
+class SingletonRepo:
+    def __init__(self, session: RequestSession) -> None:
+        self.session = session
+
+
+captive = Container()
+captive.add_scoped(RequestSession)
+captive.add_singleton(SingletonRepo)
+
+
+def assert_valid_builder() -> Container:
+    c = Container()
+    c.add_transient(Broken)
+    c.assert_valid()
+    return c
+
+
+def exploding_builder() -> Container:
+    raise RuntimeError("missing DATABASE_URL")
+
+
 not_a_container = 42
