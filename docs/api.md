@@ -114,4 +114,23 @@ Importable from `injex`:
 - `AsyncResolutionRequiredException`
 - `PropertyInjectionException`
 
+`resolve(UserService)` raises this when the requested service or one of its
+required constructor dependencies has no registration. Register whichever type
+is missing before resolving it:
+
+```python
+from injex import Container
+
+class UserService:
+    pass
+
+container = Container()
+# Before: this raises ServiceNotRegisteredException.
+# container.resolve(UserService)
+
+# After: register UserService first.
+container.add_transient(UserService)
+service = container.resolve(UserService)
+```
+
 All exception classes inherit from `DIException`.
