@@ -36,6 +36,17 @@ def test_example_runs(path: Path, monkeypatch, tmp_path) -> None:
         sys.modules.pop(spec.name, None)
 
 
+def test_worker_shares_entries_only_within_each_job() -> None:
+    from examples.worker import run_worker
+
+    # The repeated entry counts once. Another job can use its ID at a new rate.
+    assert run_worker(
+        {"first": [("A", 30, 101), ("A", 30, 101)], "second": [("A", 30, 200)]}
+    ) == {"first": 51, "second": 100}
+    with pytest.raises(ValueError, match="Conflicting time entries"):
+        run_worker({"first": [("A", 30, 101), ("A", 30, 200)]})
+
+
 def test_shared_graph_worker_and_ci_check(capsys) -> None:
     from examples.shared_graph.bootstrap import build_container
     from examples.shared_graph.services import ConnectionPool, Mailer
