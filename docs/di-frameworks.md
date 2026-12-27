@@ -6,17 +6,24 @@ decision, see the [comparison guide](./comparison.md).
 
 ## Where Injex loses
 
-Pick a larger framework when you need this — Injex deliberately doesn't do it:
+Pick another tool when you need one of these:
 
-- **A configuration/provider DSL.** Loading config from env/files, coercing types,
-  and wiring values through provider objects is `dependency-injector`'s domain. In
-  Injex configuration is a normal dependency: register a settings object, or values
-  as named registrations and inject them with `Annotated[T, Named(...)]`.
+- **One entrypoint with a small graph:** a plain `build_services()` function is
+  shorter and easier to read than any container.
+- **A configuration/provider DSL:** loading config from env/files, coercing
+  types, and wiring values through provider objects is `dependency-injector`'s
+  domain. In Injex configuration is a normal dependency (an `add_instance`
+  settings object or `Named` values).
+- **Deep multi-tier scope hierarchies (`APP -> REQUEST -> ACTION -> STEP`):**
+  `dishka` models custom scope ladders and framework-specific integrations
+  (aiogram, FastStream, etc.) natively.
+- **Decorator-first autowiring:** `wireup` is a better fit if you prefer
+  `@service` / `@inject_from_container` directly on application classes.
 
-Things people often assume Injex *can't* do, but it can: it manages async (and
-sync) resource lifecycles via `ascope()` / `create_scope()`, injects into FastAPI
-routes through [`injex.ext.fastapi`](./fastapi-depends.md), and injects into any
-function (Typer/Click commands, workers) through `container.call()`.
+Things Injex *does* handle well: zero imports of `injex` in domain classes,
+CI graph validation (`python -m injex check --format json`) including captive
+dependency detection without constructing services, sync/async generator
+resources with exception-aware teardown, and isolated `override()` in tests.
 
 ## Dependency Injector
 

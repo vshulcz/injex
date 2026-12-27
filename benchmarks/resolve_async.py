@@ -10,14 +10,17 @@ Two shapes, both on the same small service graph used by ``resolve_graph.py``:
    factory (e.g. it awaits config I/O); the rest of the graph depends on it.
 
 Only libraries with a real async resolution API are included (injex, dishka,
-wireup, dependency-injector). punq and lagom have no async path.
+wireup). punq and lagom have no async path.
+
+Note: ``make_settings`` in Scenario 2 is a cached singleton, so this measures
+steady-state async resolution after warmup rather than per-operation I/O.
 
 Like the sync benchmark this is synthetic and graph-specific — a reproducible
 sanity check for one shape, not a universal ranking.
 
 Run from the repository root:
 
-    uv run --with wireup --with dishka --with dependency-injector \
+    uv run --with wireup --with dishka \
       python benchmarks/resolve_async.py
 """
 
@@ -292,24 +295,45 @@ def report(title: str, results: list[tuple[str, float, float, float]]) -> None:
         )
 
 
+async def verify_async_graph_invariants(
+    name: str, get: Callable[[], Awaitable[object]]
+) -> None:
+    first: object = await get()
+    second: object = await get()
+    assert first is not second, f"{name}: root service must be transient"
+    assert first.repo is not second.repo, f"{name}: repository must be transient"  # type: ignore[attr-defined]
+    assert first.repo.client is first.email.client, (  # type: ignore[attr-defined]
+        f"{name}: ApiClient must be shared within one resolve"
+    )
+    assert first.repo.client is second.repo.client, (  # type: ignore[attr-defined]
+        f"{name}: ApiClient must be a singleton across resolves"
+    )
+
+
 async def main() -> None:
     print(f"Python: {platform.python_version()} ({platform.machine()})")
     for package in ["injex", "wireup", "dishka"]:
         print(f"{package}: {package_version(package)}")
 
-    s1 = [
-        await bench("injex", s1_injex()),
-        await bench("dishka", s1_dishka()),
-        await bench("wireup scope/op", s1_wireup()),
+    s1_cases = [
+        ("injex", s1_injex()),
+        ("dishka", s1_dishka()),
+        ("wireup scope/op", s1_wireup()),
     ]
+    for name, fn in s1_cases:
+        await verify_async_graph_invariants(f"s1/{name}", fn)
+    s1 = [await bench(name, fn) for name, fn in s1_cases]
     report("Scenario 1: synchronous graph via the async API", s1)
 
-    s2 = [
-        await bench("injex", s2_injex()),
-        await bench("dishka", s2_dishka()),
-        await bench("wireup scope/op", s2_wireup()),
+    s2_cases = [
+        ("injex", s2_injex()),
+        ("dishka", s2_dishka()),
+        ("wireup scope/op", s2_wireup()),
     ]
-    report("Scenario 2: graph with an async def factory (Settings)", s2)
+    for name, fn in s2_cases:
+        await verify_async_graph_invariants(f"s2/{name}", fn)
+    s2 = [await bench(name, fn) for name, fn in s2_cases]
+    report("Scenario 2: graph with a cached async singleton factory (Settings)", s2)
 
 
 if __name__ == "__main__":

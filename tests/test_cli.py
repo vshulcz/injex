@@ -1,5 +1,7 @@
 """`python -m injex check module:container` — the CI gate around validate()."""
 
+import json
+
 import pytest
 
 from injex.cli import main
@@ -44,3 +46,58 @@ def test_check_rejects_non_container():
     with pytest.raises(SystemExit) as excinfo:
         main(["check", "tests._cli_app:not_a_container"])
     assert "not a Container" in str(excinfo.value)
+
+
+def test_check_json_valid_container(capsys):
+    assert main(["check", "tests._cli_app:container", "--format", "json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "target": "tests._cli_app:container",
+        "ok": True,
+        "errors": [],
+    }
+
+
+def test_check_json_broken_container(capsys):
+    assert main(["check", "tests._cli_app:broken", "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "tests._cli_app:broken"
+    assert payload["ok"] is False
+    assert len(payload["errors"]) == 1
+    error = payload["errors"][0]
+    assert error["code"] == "missing_dependency"
+    assert error["service"] == "Broken"
+    assert error["name"] is None
+    assert error["path"] == ["Broken"]
+    assert "Missing" in error["message"]
+
+
+def test_check_json_captive_dependency(capsys):
+    assert main(["check", "tests._cli_app:captive", "--format", "json"]) == 1
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["errors"][0]["code"] == "captive_dependency"
+    assert payload["errors"][0]["service"] == "SingletonRepo"
+    assert payload["errors"][0]["path"] == ["SingletonRepo", "RequestSession"]
+
+
+def test_check_handles_builder_validation_exception(capsys):
+    assert main(["check", "tests._cli_app:assert_valid_builder"]) == 1
+    err = capsys.readouterr().err
+    assert "FAIL:" in err
+    assert "Missing" in err
+
+    assert (
+        main(["check", "tests._cli_app:assert_valid_builder", "--format", "json"]) == 1
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["errors"][0]["code"] == "missing_dependency"
+
+
+def test_check_handles_builder_runtime_error():
+    with pytest.raises(SystemExit) as excinfo:
+        main(["check", "tests._cli_app:exploding_builder"])
+    message = str(excinfo.value)
+    assert "failed to build container" in message
+    assert "missing DATABASE_URL" in message

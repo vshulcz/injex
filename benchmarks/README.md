@@ -45,12 +45,18 @@ Environment:
 | lagom | `9.487 µs/op` |
 | punq | `56.982 µs/op` |
 
+Before timing any library, each script asserts graph equivalence on two
+consecutive resolves (transient root and repository, `ApiClient` shared within
+and across resolves, and scoped teardown in `resolve_scoped.py`). If a library
+registration violates those invariants, the benchmark fails instead of printing
+a mismatched row.
+
 ## Per-request scope benchmark
 
-`resolve_scoped.py` measures the request shape: open a scope, resolve a use case
-whose graph has a request-scoped session, close the scope. Injex vs hand-written
-wiring only, since scope semantics differ too much between libraries for a fair
-cross-library comparison.
+`resolve_scoped.py` measures a realistic request shape: open a scope, resolve a
+use case whose two consumers share one generator-backed `Session` resource, and
+close the session on scope exit. Injex vs hand-written wiring only, since scope
+semantics differ too much between libraries for a fair cross-library comparison.
 
 ```bash
 uv run python benchmarks/resolve_scoped.py
@@ -61,11 +67,11 @@ uv run python benchmarks/resolve_scoped.py
 `resolve_async.py` measures the same graph through each library's async API, for
 two shapes: a synchronous graph resolved in an async context (the common FastAPI
 case of awaiting a resolve on plain classes), and a graph whose `Settings` is
-produced by an `async def` factory. Only libraries with a real async path are
-included.
+produced by a cached `async def` singleton factory. Only libraries with a real
+async path are included (`injex`, `dishka`, `wireup`).
 
 ```bash
-uv run --with wireup --with dishka --with dependency-injector \
+uv run --with wireup --with dishka \
   python benchmarks/resolve_async.py
 ```
 

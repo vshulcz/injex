@@ -19,6 +19,7 @@ import wireup
 from dependency_injector import containers, providers
 from dishka import Provider, Scope, from_context, make_container, provide
 from lagom import Container as LagomContainer
+from lagom import Singleton as LagomSingleton
 from wireup import injectable
 
 from injex import Container as InjexContainer
@@ -90,7 +91,7 @@ def setup_injex() -> Callable[[], RegisterUser]:
 def setup_punq() -> Callable[[], RegisterUser]:
     container = punq.Container()
     container.register(Settings, instance=settings)
-    container.register(ApiClient, ApiClient)
+    container.register(ApiClient, ApiClient, scope=punq.Scope.singleton)
     container.register(UserRepository, UserRepository)
     container.register(EmailSender, EmailSender)
     container.register(AuditLog, AuditLog)
@@ -102,7 +103,7 @@ def setup_punq() -> Callable[[], RegisterUser]:
 def setup_lagom() -> Callable[[], RegisterUser]:
     container = LagomContainer()
     container[Settings] = settings
-    container[ApiClient] = ApiClient
+    container[ApiClient] = LagomSingleton(ApiClient)
     container[UserRepository] = UserRepository
     container[EmailSender] = EmailSender
     container[AuditLog] = AuditLog
@@ -227,6 +228,20 @@ def setup_wireup_same_scope() -> Callable[[], WRegisterUser]:
     return lambda: scoped.get(WRegisterUser)
 
 
+def verify_graph_invariants(name: str, fn: Callable[[], object]) -> None:
+    """Verify every benchmarked library actually executes the same lifecycle graph."""
+    first: object = fn()
+    second: object = fn()
+    assert first is not second, f"{name}: root service must be transient"
+    assert first.repo is not second.repo, f"{name}: repository must be transient"  # type: ignore[attr-defined]
+    assert first.repo.client is first.email.client, (  # type: ignore[attr-defined]
+        f"{name}: ApiClient must be shared within one resolve"
+    )
+    assert first.repo.client is second.repo.client, (  # type: ignore[attr-defined]
+        f"{name}: ApiClient must be a singleton across resolves"
+    )
+
+
 def bench(
     name: str,
     fn: Callable[[], object],
@@ -234,6 +249,7 @@ def bench(
     iterations: int = 250_000,
     rounds: int = 9,
 ) -> tuple[str, float, float, float]:
+    verify_graph_invariants(name, fn)
     for _ in range(12_000):
         fn()
 

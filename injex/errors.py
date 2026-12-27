@@ -78,6 +78,8 @@ class ValidationError:
     # but excluded from de-duplication, so the same problem reached by several
     # paths is reported once.
     detail: str = ""
+    code: str = "validation_error"
+    path: tuple[str, ...] = ()
 
     def __str__(self) -> str:
         service = _describe_service(self.service)

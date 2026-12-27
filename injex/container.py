@@ -83,11 +83,15 @@ class Scope:
     def __enter__(self) -> "Scope":
         return self
 
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        # Finalize sync resources (LIFO), then drop per-scope instances.
-        if self._stack is not None:
-            self._stack.close()
-        self._scoped_instances.clear()
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
+        # Finalize sync resources (LIFO) with exception context, then drop
+        # per-scope instances.
+        try:
+            if self._stack is not None:
+                return self._stack.__exit__(exc_type, exc, traceback)
+            return None
+        finally:
+            self._scoped_instances.clear()
 
     def _ensure_stack(self) -> ExitStack:
         if self._stack is None:
@@ -145,9 +149,13 @@ class AsyncScope:
     async def __aenter__(self) -> "AsyncScope":
         return self
 
-    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        if self._stack is not None:
-            await self._stack.aclose()
+    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
+        try:
+            if self._stack is not None:
+                return await self._stack.__aexit__(exc_type, exc, traceback)
+            return None
+        finally:
+            self._scoped_instances.clear()
 
     def _ensure_stack(self) -> AsyncExitStack:
         if self._stack is None:
@@ -387,6 +395,70 @@ class Container:
                 removed[instance_key] = self._singletons.pop(instance_key)
         return removed
 
+    def _evict_singletons_affected_by(
+        self, target_key: tuple[type | str, str | None]
+    ) -> None:
+        for instance_key in list(self._singletons):
+            cached_key, registration = instance_key
+            if cached_key == target_key or self._registration_depends_on(
+                registration, target_key, set()
+            ):
+                self._singletons.pop(instance_key, None)
+
+    def _registration_depends_on(
+        self,
+        registration: Registration,
+        target_key: tuple[type | str, str | None],
+        seen: set[int],
+    ) -> bool:
+        reg_id = id(registration)
+        if reg_id in seen:
+            return False
+        seen.add(reg_id)
+
+        dep_plans: list[Any] = []
+        if registration.kind == RegistrationType.SERVICE:
+            if registration.implementation is None:
+                return False
+            try:
+                plan = self._get_service_plan(registration)
+            except Exception:
+                return False
+            dep_plans.extend(plan.dependencies)
+            dep_plans.extend(plan.property_dependencies)
+        elif registration.kind == RegistrationType.FACTORY:
+            if registration.factory is None:
+                return False
+            try:
+                factory_plan = self._get_factory_plan(registration)
+            except Exception:
+                return False
+            dep_plans.extend(factory_plan.dependencies)
+        else:
+            return False
+
+        for dep in dep_plans:
+            if dep.inject_container or dep.dependency_key is None:
+                continue
+            dep_key = dep.dependency_key
+            if dep_key == target_key:
+                return True
+            regs = self._registrations.get(dep_key)
+            if not regs and isinstance(dep_key[0], str):
+                fallback_key = (
+                    self._get_validation_key(dep_key[0])[0],
+                    dep_key[1],
+                )
+                if fallback_key == target_key:
+                    return True
+                regs = self._registrations.get(fallback_key)
+            if not regs:
+                continue
+            for child in regs:
+                if self._registration_depends_on(child, target_key, seen):
+                    return True
+        return False
+
     @overload
     def resolve(self, interface: type[T], name: str | None = None) -> T: ...
     @overload
@@ -406,20 +478,88 @@ class Container:
             return self._resolve_one(interface, scope, None)
         return self._resolve_slow(interface, name)
 
-    def _guard_top_sync_resource(self, interface: type | str, name: str | None) -> None:
-        registrations = self._registrations.get((interface, name))
-        if registrations:
-            registration = registrations[0]
-            if registration.is_sync_resource and registration.lifestyle in (
-                LifeStyle.TRANSIENT,
-                LifeStyle.SCOPED,
-            ):
-                raise ValueError(
-                    f"{_describe_service(interface)} is a {registration.lifestyle} "
-                    "resource; resolve() would finalize it immediately. Resolve it "
-                    "inside 'with container.create_scope() as scope: "
-                    "scope.resolve(...)'."
-                )
+    def _find_non_singleton_resource(
+        self,
+        interface: type | str,
+        name: str | None,
+        *,
+        include_async: bool,
+        all_registrations: bool = False,
+    ) -> tuple[list[str], Registration] | None:
+        """Return (path_labels, registration) for the first reachable transient
+        or scoped resource, or None if the graph contains none."""
+        visited: set[tuple[type | str, str | None]] = set()
+
+        def walk(
+            key: tuple[type | str, str | None],
+            regs: list[Registration],
+            trail: list[str],
+        ) -> tuple[list[str], Registration] | None:
+            if key in visited:
+                return None
+            visited.add(key)
+            for reg in regs:
+                if reg.lifestyle == LifeStyle.SINGLETON:
+                    continue
+                is_res = reg.is_sync_resource or (include_async and reg.is_resource)
+                if is_res:
+                    return (trail, reg)
+                if (
+                    reg.kind == RegistrationType.SERVICE
+                    and reg.implementation is not None
+                ):
+                    plan = self._get_service_plan(reg)
+                    deps = (*plan.dependencies, *plan.property_dependencies)
+                elif reg.kind == RegistrationType.FACTORY and reg.factory is not None:
+                    deps = self._get_factory_plan(reg).dependencies
+                else:
+                    continue
+                for dep in deps:
+                    if dep.inject_container or dep.dependency_key is None:
+                        continue
+                    dep_key = dep.dependency_key
+                    dep_regs = self._registrations.get(dep_key)
+                    if not dep_regs and isinstance(dep.dependency_type, str):
+                        fallback = self._get_validation_key(dep.dependency_type)
+                        dep_key = (fallback[0], dep_key[1])
+                        dep_regs = self._registrations.get(dep_key)
+                    if not dep_regs:
+                        continue
+                    found = walk(
+                        dep_key,
+                        [dep_regs[0]],
+                        [*trail, _describe_service(dep_key[0])],
+                    )
+                    if found is not None:
+                        return found
+            return None
+
+        root_key = (interface, name)
+        root_regs = self._registrations.get(root_key)
+        if not root_regs:
+            return None
+        target_regs = list(root_regs) if all_registrations else [root_regs[0]]
+        return walk(root_key, target_regs, [_describe_service(interface)])
+
+    def _guard_top_sync_resource(
+        self,
+        interface: type | str,
+        name: str | None,
+        *,
+        all_registrations: bool = False,
+    ) -> None:
+        found = self._find_non_singleton_resource(
+            interface, name, include_async=False, all_registrations=all_registrations
+        )
+        if found is not None:
+            trail, registration = found
+            target = " -> ".join(trail)
+            raise ValueError(
+                f"{target} requires a {registration.lifestyle} "
+                "resource; resolve() would finalize it immediately. Resolve it "
+                "inside 'with container.create_scope() as scope: "
+                "scope.resolve(...)'."
+            )
 
     def _prime_noscope_creator(
         self, interface: type | str
@@ -479,6 +619,7 @@ class Container:
     def resolve_all(self, interface: str, name: str | None = None) -> list[Any]: ...
     def resolve_all(self, interface: type | str, name: str | None = None) -> list[Any]:
         """Resolve all unnamed implementations registered for a type."""
+        self._guard_top_sync_resource(interface, name, all_registrations=True)
         scope = self.create_scope()
         return scope.resolve_all(interface, name)
 
@@ -528,18 +669,18 @@ class Container:
             container.call(handle_request, request=req)
         """
         plan = _get_callable_plan(func)
-        scope = self.create_scope()
-        kwargs: dict[str, Any] = dict(overrides)
-        for dependency_plan in plan.dependencies:
-            if dependency_plan.name in overrides:
-                continue
-            if dependency_plan.inject_container:
-                kwargs[dependency_plan.name] = self
-            else:
-                kwargs[dependency_plan.name] = self._resolve_dependency_plan(
-                    dependency_plan, scope, func
-                )
-        return func(**kwargs)
+        with self.create_scope() as scope:
+            kwargs: dict[str, Any] = dict(overrides)
+            for dependency_plan in plan.dependencies:
+                if dependency_plan.name in overrides:
+                    continue
+                if dependency_plan.inject_container:
+                    kwargs[dependency_plan.name] = self
+                else:
+                    kwargs[dependency_plan.name] = self._resolve_dependency_plan(
+                        dependency_plan, scope, func
+                    )
+            return func(**kwargs)
 
     def validate(self) -> list[ValidationError]:
         """Validate registered dependency graphs without creating service instances."""
@@ -648,7 +789,41 @@ class Container:
         key: tuple[type | str, str | None],
         registration: Registration,
         path: list[tuple[type | str, str | None]],
+        singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
+        if singleton_owner is not None:
+            captive_kind: str | None = None
+            if registration.kind == RegistrationType.CONTEXT:
+                captive_kind = "context"
+            elif registration.lifestyle == LifeStyle.SCOPED:
+                captive_kind = "scoped"
+            elif (
+                registration.is_sync_resource or registration.is_resource
+            ) and registration.lifestyle != LifeStyle.SINGLETON:
+                captive_kind = f"{registration.lifestyle} resource"
+            if captive_kind is not None:
+                owner_name = _describe_service(singleton_owner[0])
+                dep_name = _describe_service(key[0])
+                if key[1] is not None:
+                    dep_name += f" named '{key[1]}'"
+                chain_items = tuple(_describe_service(item[0]) for item in (*path, key))
+                chain = " -> ".join(chain_items)
+                return [
+                    ValidationError(
+                        singleton_owner[0],
+                        singleton_owner[1],
+                        f"Singleton {owner_name} depends on {captive_kind} "
+                        f"dependency {dep_name}.",
+                        detail=(
+                            f" Resolution path: {chain}. Register {owner_name} "
+                            "as scoped or transient, or pass per-scope data to "
+                            "its methods."
+                        ),
+                        code="captive_dependency",
+                        path=chain_items,
+                    )
+                ]
+
         # Instances are already built; context values are supplied per-scope by
         # the caller. Both are leaves with nothing to validate.
         if registration.kind in (RegistrationType.INSTANCE, RegistrationType.CONTEXT):
@@ -656,45 +831,85 @@ class Container:
 
         if key in path:
             cycle = [*path, key]
+            cycle_items = tuple(_describe_service(item[0]) for item in cycle)
             return [
                 ValidationError(
                     key[0],
                     key[1],
-                    "Cyclic dependency detected: "
-                    + " -> ".join(_describe_service(item[0]) for item in cycle)
-                    + ".",
+                    "Cyclic dependency detected: " + " -> ".join(cycle_items) + ".",
+                    code="cyclic_dependency",
+                    path=cycle_items,
                 )
             ]
+
+        next_singleton_owner = (
+            key if registration.lifestyle == LifeStyle.SINGLETON else singleton_owner
+        )
 
         if registration.kind == RegistrationType.SERVICE:
             if registration.implementation is None:
                 return [
                     ValidationError(
-                        key[0], key[1], "Service registration has no implementation."
+                        key[0],
+                        key[1],
+                        "Service registration has no implementation.",
+                        code="invalid_registration",
+                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
                     )
                 ]
-            return self._validate_class(registration.implementation, key, [*path, key])
+            return self._validate_class(
+                registration.implementation,
+                key,
+                [*path, key],
+                singleton_owner=next_singleton_owner,
+            )
 
         if registration.kind == RegistrationType.FACTORY:
             if registration.factory is None:
                 return [
-                    ValidationError(key[0], key[1], "Factory registration is empty.")
+                    ValidationError(
+                        key[0],
+                        key[1],
+                        "Factory registration is empty.",
+                        code="invalid_registration",
+                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
+                    )
                 ]
-            return self._validate_callable(registration.factory, key, [*path, key])
+            return self._validate_callable(
+                registration.factory,
+                key,
+                [*path, key],
+                singleton_owner=next_singleton_owner,
+            )
 
-        return [ValidationError(key[0], key[1], "Registration kind is not supported.")]
+        return [
+            ValidationError(
+                key[0],
+                key[1],
+                "Registration kind is not supported.",
+                code="invalid_registration",
+                path=tuple(_describe_service(item[0]) for item in (*path, key)),
+            )
+        ]
 
     def _validate_class(
         self,
         cls: type,
         source_key: tuple[type | str, str | None],
         path: list[tuple[type | str, str | None]],
+        singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
         errors: list[ValidationError] = []
         constructor = cls.__init__  # type: ignore[misc]
         if constructor is not object.__init__:
             errors.extend(
-                self._validate_callable(constructor, source_key, path, skip_self=True)
+                self._validate_callable(
+                    constructor,
+                    source_key,
+                    path,
+                    skip_self=True,
+                    singleton_owner=singleton_owner,
+                )
             )
 
         for name, attr in _cached_injected_properties(cast(Any, cls)):
@@ -706,6 +921,8 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Cannot read type hints for injected property '{name}': {exc}",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
@@ -716,11 +933,19 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Injected property '{name}' has no return type annotation.",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
             errors.extend(
-                self._validate_dependency(dependency_type, source_key, path, name)
+                self._validate_dependency(
+                    dependency_type,
+                    source_key,
+                    path,
+                    name,
+                    singleton_owner=singleton_owner,
+                )
             )
         return errors
 
@@ -730,6 +955,7 @@ class Container:
         source_key: tuple[type | str, str | None],
         path: list[tuple[type | str, str | None]],
         skip_self: bool = False,
+        singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
         errors: list[ValidationError] = []
         try:
@@ -737,7 +963,11 @@ class Container:
         except Exception as exc:
             return [
                 ValidationError(
-                    source_key[0], source_key[1], f"Cannot inspect dependencies: {exc}"
+                    source_key[0],
+                    source_key[1],
+                    f"Cannot inspect dependencies: {exc}",
+                    code="invalid_registration",
+                    path=tuple(_describe_service(item[0]) for item in path),
                 )
             ]
         try:
@@ -756,6 +986,8 @@ class Container:
                         source_key[0],
                         source_key[1],
                         f"Missing type annotation for dependency '{name}'.",
+                        code="missing_annotation",
+                        path=tuple(_describe_service(item[0]) for item in path),
                     )
                 )
                 continue
@@ -771,6 +1003,7 @@ class Container:
                     path,
                     name,
                     has_default=param.default != inspect.Parameter.empty,
+                    singleton_owner=singleton_owner,
                 )
             )
         return errors
@@ -782,6 +1015,7 @@ class Container:
         path: list[tuple[type | str, str | None]],
         dependency_name: str,
         has_default: bool = False,
+        singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
         dependency_type, is_optional, dep_name = _normalize_dependency_type(
             dependency_type
@@ -804,13 +1038,20 @@ class Container:
                     source_key[1],
                     f"Dependency '{dependency_name}' is not registered: {described}.",
                     detail=f"{trail}{hint}",
+                    code="missing_dependency",
+                    path=tuple(_describe_service(item[0]) for item in path),
                 )
             ]
 
         errors: list[ValidationError] = []
         for registration in registrations:
             errors.extend(
-                self._validate_registration(dependency_key, registration, path)
+                self._validate_registration(
+                    dependency_key,
+                    registration,
+                    path,
+                    singleton_owner=singleton_owner,
+                )
             )
         return errors
 
@@ -1048,9 +1289,7 @@ class Container:
 
         def delegate(reg: Registration, node_key: tuple[type | str, str | None]) -> str:
             lifestyle = reg.lifestyle
-            if lifestyle == LifeStyle.SCOPED or (
-                reg.is_resource and lifestyle == LifeStyle.TRANSIENT
-            ):
+            if reg.kind == RegistrationType.CONTEXT or lifestyle != LifeStyle.SINGLETON:
                 needs_scope[0] = True
 
             def getter(
@@ -1563,19 +1802,17 @@ class Container:
     def _guard_top_async_resource(
         self, interface: type | str, name: str | None
     ) -> None:
-        registrations = self._registrations.get((interface, name))
-        if registrations:
-            registration = registrations[0]
-            if registration.is_resource and registration.lifestyle in (
-                LifeStyle.TRANSIENT,
-                LifeStyle.SCOPED,
-            ):
-                raise ValueError(
-                    f"{_describe_service(interface)} is a {registration.lifestyle} "
-                    "async resource; aresolve() would finalize it immediately. "
-                    "Resolve it inside 'async with container.ascope() as scope: "
-                    "await scope.aresolve(...)'."
-                )
+        found = self._find_non_singleton_resource(interface, name, include_async=True)
+        if found is not None:
+            trail, registration = found
+            target = " -> ".join(trail)
+            kind = "async resource" if registration.is_resource else "resource"
+            raise ValueError(
+                f"{target} requires a {registration.lifestyle} "
+                f"{kind}; aresolve() would finalize it immediately. "
+                "Resolve it inside 'async with container.ascope() as scope: "
+                "await scope.aresolve(...)'."
+            )
 
     async def aclose(self) -> None:
         """Finalize singleton async resources. Call once at application shutdown."""
@@ -1655,30 +1892,34 @@ class Container:
     ) -> Any:
         # asyncio is single-threaded, so reserving the in-flight task before the
         # first await is atomic: a coroutine that arrives while a build is pending
-        # awaits the same task instead of starting its own.
-        pending = self._async_inflight.get(instance_key)
-        task: asyncio.Future[Any]
-        if pending is None:
-            task = asyncio.ensure_future(
-                self._acreate_instance_from_registration(
-                    registration, scope, resolving, singleton=True
-                )
-            )
+        # awaits the same shielded task instead of starting its own. Shielding
+        # prevents cancelling one waiter from aborting the shared build for others.
+        task = self._async_inflight.get(instance_key)
+        if task is None:
+
+            async def _build() -> Any:
+                try:
+                    instance = await self._acreate_instance_from_registration(
+                        registration, scope, resolving, singleton=True
+                    )
+                finally:
+                    self._async_inflight.pop(instance_key, None)
+                self._singletons[instance_key] = instance
+                if registration.is_resource:
+                    self._async_resource_keys.add(instance_key)
+                elif registration.is_sync_resource:
+                    self._sync_resource_keys.add(instance_key)
+                return instance
+
+            def _consume_unretrieved(done: asyncio.Future[Any]) -> None:
+                if not done.cancelled():
+                    done.exception()
+
+            task = asyncio.ensure_future(_build())
+            task.add_done_callback(_consume_unretrieved)
             self._async_inflight[instance_key] = task
-            owner = True
-        else:
-            task = pending
-            owner = False
-        try:
-            instance = await task
-        finally:
-            if owner:
-                self._async_inflight.pop(instance_key, None)
-        if owner:
-            self._singletons[instance_key] = instance
-            if registration.is_resource:
-                self._async_resource_keys.add(instance_key)
-        return instance
+
+        return await asyncio.shield(task)
 
     async def _acreate_instance_from_registration(
         self,
@@ -1754,6 +1995,11 @@ class Container:
             stack = self._get_async_stack() if singleton else scope._ensure_stack()
             cm = asynccontextmanager(factory)(*args)
             return await stack.enter_async_context(cm)
+        if registration.is_sync_resource:
+            sync_cm = contextmanager(factory)(*args)
+            if singleton:
+                return self._get_sync_stack().enter_context(sync_cm)
+            return scope._ensure_stack().enter_context(sync_cm)
         if registration.is_async:
             return await factory(*args)
         return factory(*args)
@@ -1778,6 +2024,10 @@ class Container:
         registrations = None
         if dependency_key is not None:
             registrations = self._registrations.get(dependency_key)
+            if not registrations and isinstance(dependency_type, str):
+                fallback = self._get_validation_key(dependency_type)
+                dependency_key = (fallback[0], dependency_key[1])
+                registrations = self._registrations.get(dependency_key)
         if registrations and dependency_key is not None:
             return await self._aget_instance_from_registration(
                 registrations[0], scope, dependency_key, resolving

@@ -60,26 +60,43 @@
         <h2>Install</h2>
         <pre><code>pip install injex</code></pre>
 
-        <h2>Minimal example</h2>
-        <pre><code>from injex import Container
+        <h2>Catch a broken graph in 60 seconds</h2>
+        <pre><code># bootstrap.py
+from injex import Container
 
-class Repository:
-    def save(self, email: str) -> int:
-        return 42
+class Mailer:
+    def send(self, email: str, text: str) -&gt; None:
+        print(f"Sent to {email}: {text}")
 
-class RegisterUser:
-    def __init__(self, repository: Repository):
-        self.repository = repository
+class SendReceipt:
+    def __init__(self, mailer: Mailer):
+        self.mailer = mailer
 
-    def execute(self, email: str) -> int:
-        return self.repository.save(email)
+    def execute(self, email: str) -&gt; None:
+        self.mailer.send(email, "Payment received")
 
-container = Container()
-container.add_singleton(Repository)
-container.add_transient(RegisterUser)
-container.assert_valid()
+def build_container() -&gt; Container:
+    c = Container()
+    c.add_transient(SendReceipt)
+    # c.add_singleton(Mailer)  # uncomment after the first check
+    return c</code></pre>
 
-use_case = container.resolve(RegisterUser)</code></pre>
+        <pre><code># Fails with exit code 1 before any service is constructed:
+python -m injex check bootstrap:build_container
+# FAIL: bootstrap:build_container — 1 error(s):
+#   - SendReceipt: Dependency 'mailer' is not registered: Mailer. Resolution path: SendReceipt -&gt; mailer.
+
+# Uncomment c.add_singleton(Mailer), then check again (exits 0):
+python -m injex check bootstrap:build_container --format json
+
+# Resolve and run the use case:
+python -c "from bootstrap import build_container, SendReceipt; build_container().resolve(SendReceipt).execute('ada@example.com')"</code></pre>
+
+        <p>
+          For a full multi-entrypoint layout sharing one container across FastAPI, a
+          background worker, and pytest, see
+          <a href="https://github.com/vshulcz/injex/tree/main/examples/shared_graph">examples/shared_graph</a>.
+        </p>
 
         <h2>Lifetimes</h2>
         <div class="table-wrap">

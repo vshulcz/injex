@@ -109,16 +109,17 @@ class OverrideContext:
         self._previous_registrations = list(
             self.container._registrations.get(self.key, [])
         )
-        self._previous_singletons = self.container._pop_singletons_for_key(self.key)
+        self._previous_singletons = dict(self.container._singletons)
+        self.container._evict_singletons_affected_by(self.key)
         self.container._registrations[self.key] = [self.registration]
         self.container._invalidate_fast_creators()
         return self.container
 
     def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        self.container._pop_singletons_for_key(self.key)
         if self._previous_registrations:
             self.container._registrations[self.key] = self._previous_registrations
         else:
             self.container._registrations.pop(self.key, None)
+        self.container._singletons.clear()
         self.container._singletons.update(self._previous_singletons)
         self.container._invalidate_fast_creators()

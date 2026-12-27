@@ -19,6 +19,7 @@ Install with ``pip install injex[fastapi]``.
 """
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, TypeVar, cast
 
 from fastapi import Depends, FastAPI, Request
@@ -32,16 +33,24 @@ def setup_injex(app: FastAPI, container: Container) -> Container:
     """Attach ``container`` to ``app`` and finalize its resources on shutdown.
 
     Stores the container on ``app.state`` so per-request scopes can find it, and
-    registers a shutdown handler that closes singleton async and sync resources.
+    wraps the router lifespan so singleton async and sync resources are closed on
+    shutdown even when the app defines its own ``lifespan``.
     """
     app.state.injex_container = container
+    original_lifespan = app.router.lifespan_context
 
-    async def _shutdown() -> None:
-        await container.aclose()
-        container.close()
+    @asynccontextmanager
+    async def _lifespan(app_instance: FastAPI) -> AsyncIterator[Any]:
+        try:
+            async with original_lifespan(app_instance) as state:
+                yield state
+        finally:
+            try:
+                await container.aclose()
+            finally:
+                container.close()
 
-    # Register on the router's shutdown hook (works across Starlette versions).
-    cast(Any, app).router.add_event_handler("shutdown", _shutdown)
+    app.router.lifespan_context = _lifespan
     return container
 
 

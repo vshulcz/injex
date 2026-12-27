@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import json
 import os
 import sys
 from typing import Any
 
 from .container import Container
+from .errors import ContainerValidationException, ValidationError, _describe_service
 
 
 def _load_container(spec: str) -> Container:
@@ -40,7 +42,14 @@ def _load_container(spec: str) -> Container:
 
     # Accept a Container directly, or a zero-argument factory that returns one.
     if callable(target) and not isinstance(target, Container):
-        target = target()
+        try:
+            target = target()
+        except ContainerValidationException:
+            raise
+        except Exception as exc:
+            raise SystemExit(
+                f"error: failed to build container from '{spec}': {exc}"
+            ) from exc
     if not isinstance(target, Container):
         raise SystemExit(
             f"error: '{spec}' is not a Container (got {type(target).__name__})"
@@ -48,9 +57,33 @@ def _load_container(spec: str) -> Container:
     return target
 
 
-def _check(spec: str) -> int:
-    container = _load_container(spec)
-    errors = container.validate()
+def _serialize_error(error: ValidationError) -> dict[str, Any]:
+    return {
+        "code": error.code,
+        "service": _describe_service(error.service),
+        "name": error.name,
+        "path": list(error.path),
+        "message": error.message,
+    }
+
+
+def _check(spec: str, output_format: str = "text") -> int:
+    try:
+        container = _load_container(spec)
+    except ContainerValidationException as exc:
+        errors = exc.errors
+    else:
+        errors = container.validate()
+
+    if output_format == "json":
+        payload = {
+            "target": spec,
+            "ok": not errors,
+            "errors": [_serialize_error(error) for error in errors],
+        }
+        print(json.dumps(payload))
+        return 0 if not errors else 1
+
     if not errors:
         print(f"OK: {spec} — dependency graph is valid")
         return 0
@@ -75,8 +108,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Container to validate, as 'module:attribute' "
         "(e.g. 'myapp.bootstrap:container').",
     )
+    check.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (default: text).",
+    )
     args = parser.parse_args(argv)
-    return _check(args.target)
+    return _check(args.target, output_format=args.format)
 
 
 if __name__ == "__main__":  # pragma: no cover
