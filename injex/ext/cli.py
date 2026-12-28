@@ -23,6 +23,8 @@ import inspect
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, TypeVar
 
+from injex.planning import _extract_injected, _get_type_hints
+
 if TYPE_CHECKING:
     from injex import Container
 
@@ -48,18 +50,28 @@ def wire(container: "Container") -> Callable[[Callable[..., T]], Callable[..., T
 
     def decorator(func: Callable[..., T]) -> Callable[..., T]:
         signature = inspect.signature(func)
-        visible = [
-            param
-            for param in signature.parameters.values()
-            if param.default is not _INJECT
-        ]
+        try:
+            type_hints = _get_type_hints(func)
+        except Exception:
+            type_hints = {}
+
+        visible: list[inspect.Parameter] = []
         for param in signature.parameters.values():
-            if param.default is _INJECT and param.annotation is inspect.Parameter.empty:
-                raise TypeError(
-                    f"Parameter '{param.name}' of {func.__name__}() is marked "
-                    "Inject() but has no type annotation; add one so injex knows "
-                    "what to resolve."
-                )
+            hint = type_hints.get(param.name, param.annotation)
+            is_marker_injected, _, _ = _extract_injected(hint)
+            if param.default is _INJECT:
+                if param.annotation is inspect.Parameter.empty and (
+                    param.name not in type_hints
+                ):
+                    raise TypeError(
+                        f"Parameter '{param.name}' of {func.__name__}() is marked "
+                        "Inject() but has no type annotation; add one so injex knows "
+                        "what to resolve."
+                    )
+                continue
+            if is_marker_injected:
+                continue
+            visible.append(param)
 
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> T:

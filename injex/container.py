@@ -2,12 +2,14 @@ import asyncio
 import difflib
 import inspect
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from typing import (
     Any,
     TypeVar,
     cast,
+    get_args,
+    get_origin,
     overload,
 )
 
@@ -16,6 +18,7 @@ from .errors import (
     ContainerValidationException,
     ContextValueMissingException,
     CyclicDependencyException,
+    DuplicateRegistrationException,
     InvalidLifestyleException,
     MissingTypeAnnotationException,
     PropertyInjectionException,
@@ -43,12 +46,73 @@ from .planning import (
 from .registry import (
     _SCAN_ATTR,
     LifeStyle,
+    Module,
     OverrideContext,
     Registration,
     RegistrationType,
 )
 
 _MISSING = object()
+
+
+def _instance_key(
+    key: tuple[type | str, str | None], registration: Registration
+) -> Any:
+    return (
+        registration.cache_key
+        if registration.cache_key is not None
+        else (key, registration)
+    )
+
+
+def _normalize_provides(provides: type | Iterable[type] | None) -> list[type]:
+    if provides is None:
+        return []
+    if isinstance(provides, type):
+        return [provides]
+    return list(provides)
+
+
+_COLLECTION_PREFIXES = (
+    "list[",
+    "List[",
+    "typing.List[",
+    "Sequence[",
+    "typing.Sequence[",
+    "collections.abc.Sequence[",
+)
+
+
+def _format_generic_alias(tp: Any) -> str | None:
+    origin = get_origin(tp)
+    if origin is None:
+        return None
+    args = get_args(tp)
+    origin_name = getattr(origin, "__name__", None)
+    if not origin_name or not args:
+        return None
+    arg_names = [getattr(arg, "__name__", str(arg)) for arg in args]
+    return f"{origin_name}[{', '.join(arg_names)}]"
+
+
+def _extract_collection_element(dependency_type: Any) -> Any | None:
+    if isinstance(dependency_type, str):
+        text = dependency_type.strip()
+        if text.endswith("]"):
+            for prefix in _COLLECTION_PREFIXES:
+                if text.startswith(prefix):
+                    inner = text[len(prefix) : -1].strip()
+                    if inner and "," not in inner:
+                        return inner
+                    return None
+        return None
+    origin = get_origin(dependency_type)
+    if origin in (list, Sequence):
+        args = get_args(dependency_type)
+        if len(args) == 1:
+            return args[0]
+    return None
+
 
 _VALID_LIFESTYLES = frozenset(
     {LifeStyle.TRANSIENT, LifeStyle.SINGLETON, LifeStyle.SCOPED}
@@ -197,12 +261,14 @@ class Container:
         "_scope_creators",
         "_singleton_lock",
         "_singletons",
+        "_strict",
         "_sync_resource_keys",
         "_sync_stack",
         "_version",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, *, strict: bool = False) -> None:
+        self._strict = strict
         self._registrations: dict[
             tuple[type | str, str | None], list[Registration]
         ] = {}
@@ -270,12 +336,53 @@ class Container:
         self._scope_creators.clear()
         self._async_creators.clear()
 
+    def _store_registration(
+        self,
+        key: tuple[type | str, str | None],
+        registration: Registration,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> None:
+        registration.cache_key = (key, registration)
+        keys = [key]
+        for extra in _normalize_provides(provides):
+            extra_key: tuple[type | str, str | None] = (extra, key[1])
+            if extra_key not in keys:
+                keys.append(extra_key)
+        if self._strict and not allow_multiple:
+            for target_key in keys:
+                if target_key in self._registrations:
+                    raise DuplicateRegistrationException(target_key[0], target_key[1])
+        for target_key in keys:
+            self._registrations.setdefault(target_key, []).append(registration)
+        self._invalidate_fast_creators()
+
+    def include(
+        self, *registrars: Module | Callable[["Container"], Any]
+    ) -> "Container":
+        """Apply one or more :class:`Module` instances or registrar functions
+        ``(container) -> None`` to this container. Returns ``self``."""
+        for registrar in registrars:
+            if isinstance(registrar, Module):
+                registrar.apply(self)
+            elif callable(registrar):
+                registrar(self)
+            else:
+                raise TypeError(
+                    "include() expects a Module or callable(container), "
+                    f"got {type(registrar).__name__}"
+                )
+        return self
+
     def register(
         self,
         interface: type,
         implementation: type | None = None,
         lifestyle: str = LifeStyle.TRANSIENT,
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a class. ``implementation`` defaults to ``interface``.
         Dependencies are read from the constructor's type hints."""
@@ -288,8 +395,9 @@ class Container:
             implementation=implementation,
             lifestyle=lifestyle,
         )
-        self._registrations.setdefault(key, []).append(registration)
-        self._invalidate_fast_creators()
+        self._store_registration(
+            key, registration, provides=provides, allow_multiple=allow_multiple
+        )
 
     def register_factory(
         self,
@@ -297,6 +405,9 @@ class Container:
         factory: Callable[..., Any],
         lifestyle: str = LifeStyle.TRANSIENT,
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a callable that builds the service. The factory's own
         parameters are injected. Coroutine factories and async generators
@@ -311,11 +422,18 @@ class Container:
         registration.is_resource = inspect.isasyncgenfunction(factory)
         registration.is_sync_resource = inspect.isgeneratorfunction(factory)
         registration.is_async = inspect.iscoroutinefunction(factory)
-        self._registrations.setdefault(key, []).append(registration)
-        self._invalidate_fast_creators()
+        self._store_registration(
+            key, registration, provides=provides, allow_multiple=allow_multiple
+        )
 
     def add_instance(
-        self, interface: type, instance: Any, name: str | None = None
+        self,
+        interface: type,
+        instance: Any,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register an already-built object. Resolves return it as-is."""
         key = (interface, name)
@@ -324,17 +442,19 @@ class Container:
             instance=instance,
             lifestyle=LifeStyle.SINGLETON,
         )
-        self._registrations.setdefault(key, []).append(registration)
-        self._invalidate_fast_creators()
+        self._store_registration(
+            key, registration, provides=provides, allow_multiple=allow_multiple
+        )
 
-    def add_context(self, interface: type) -> None:
+    def add_context(self, interface: type, *, allow_multiple: bool = False) -> None:
         """Declare that ``interface`` is supplied per-scope by the caller through
         ``create_scope(context={interface: value})`` / ``ascope(...)`` rather than
         constructed. Services may depend on it, validate() treats it as satisfied,
         and resolving it reads the value from the current scope's context."""
         registration = Registration(kind=RegistrationType.CONTEXT)
-        self._registrations.setdefault((interface, None), []).append(registration)
-        self._invalidate_fast_creators()
+        self._store_registration(
+            (interface, None), registration, allow_multiple=allow_multiple
+        )
 
     def override(
         self,
@@ -398,10 +518,13 @@ class Container:
     def _evict_singletons_affected_by(
         self, target_key: tuple[type | str, str | None]
     ) -> None:
+        target_regs = set(self._registrations.get(target_key, ()))
         for instance_key in list(self._singletons):
             cached_key, registration = instance_key
-            if cached_key == target_key or self._registration_depends_on(
-                registration, target_key, set()
+            if (
+                cached_key == target_key
+                or registration in target_regs
+                or self._registration_depends_on(registration, target_key, set())
             ):
                 self._singletons.pop(instance_key, None)
 
@@ -446,12 +569,20 @@ class Container:
             regs = self._registrations.get(dep_key)
             if not regs and isinstance(dep_key[0], str):
                 fallback_key = (
-                    self._get_validation_key(dep_key[0])[0],
+                    self._get_validation_key(dep_key[0], dep_key[1])[0],
                     dep_key[1],
                 )
                 if fallback_key == target_key:
                     return True
                 regs = self._registrations.get(fallback_key)
+            if not regs:
+                collection_key = self._resolve_collection_key(
+                    dep.dependency_type, dep_key[1]
+                )
+                if collection_key is not None:
+                    if collection_key == target_key:
+                        return True
+                    regs = self._registrations.get(collection_key)
             if not regs:
                 continue
             for child in regs:
@@ -651,13 +782,38 @@ class Container:
                 info = obj.__dict__.get(_SCAN_ATTR)
                 if info is None:
                     continue
-                interface = info["provides"] or obj
-                self.register(
-                    interface,
-                    obj,
-                    lifestyle=info["lifestyle"],
-                    name=info["name"],
-                )
+                raw_provides = info["provides"]
+                if raw_provides is None:
+                    self.register(
+                        obj,
+                        obj,
+                        lifestyle=info["lifestyle"],
+                        name=info["name"],
+                    )
+                elif isinstance(raw_provides, type):
+                    self.register(
+                        raw_provides,
+                        obj,
+                        lifestyle=info["lifestyle"],
+                        name=info["name"],
+                    )
+                else:
+                    provided_types = list(raw_provides)
+                    if not provided_types:
+                        self.register(
+                            obj,
+                            obj,
+                            lifestyle=info["lifestyle"],
+                            name=info["name"],
+                        )
+                    else:
+                        self.register(
+                            provided_types[0],
+                            obj,
+                            lifestyle=info["lifestyle"],
+                            name=info["name"],
+                            provides=provided_types[1:],
+                        )
 
     def call(self, func: Callable[..., T], /, **overrides: Any) -> T:
         """Call ``func``, injecting its annotated parameters from the container.
@@ -743,8 +899,13 @@ class Container:
                     ):
                         continue
                     dep_name = dep.dependency_key[1] if dep.dependency_key else None
-                    base_key = self._get_validation_key(dep.dependency_type)
+                    base_key = self._get_validation_key(dep.dependency_type, dep_name)
                     registered = (base_key[0], dep_name) in self._registrations
+                    if not registered:
+                        registered = (
+                            self._resolve_collection_key(dep.dependency_type, dep_name)
+                            is not None
+                        )
                     dep_label = _describe_service(dep.dependency_type)
                     if dep_name is not None:
                         dep_label += f" named '{dep_name}'"
@@ -1021,9 +1182,14 @@ class Container:
             dependency_type
         )
 
-        base_key = self._get_validation_key(dependency_type)
+        base_key = self._get_validation_key(dependency_type, dep_name)
         dependency_key = (base_key[0], dep_name)
         registrations = self._registrations.get(dependency_key, [])
+        if not registrations:
+            collection_key = self._resolve_collection_key(dependency_type, dep_name)
+            if collection_key is not None:
+                dependency_key = collection_key
+                registrations = self._registrations.get(collection_key, [])
         if not registrations:
             if is_optional or has_default:
                 return []
@@ -1055,15 +1221,34 @@ class Container:
             )
         return errors
 
-    def _get_validation_key(self, dependency_type: Any) -> tuple[type | str, None]:
+    def _get_validation_key(
+        self, dependency_type: Any, name: str | None = None
+    ) -> tuple[type | str, None]:
         if isinstance(dependency_type, str):
             for registered_service, registered_name in self._registrations:
-                if registered_name is None and (
+                if registered_name == name and (
                     registered_service == dependency_type
                     or getattr(registered_service, "__name__", None) == dependency_type
+                    or _format_generic_alias(registered_service) == dependency_type
                 ):
                     return (registered_service, None)
         return (dependency_type, None)
+
+    def _resolve_collection_key(
+        self, dependency_type: Any, dep_name: str | None
+    ) -> tuple[type | str, str | None] | None:
+        elem_type = _extract_collection_element(dependency_type)
+        if elem_type is None:
+            return None
+        elem_key: tuple[type | str, str | None] = (elem_type, dep_name)
+        if self._registrations.get(elem_key):
+            return elem_key
+        if isinstance(elem_type, str):
+            canonical = self._get_validation_key(elem_type, dep_name)
+            elem_key = (canonical[0], dep_name)
+            if self._registrations.get(elem_key):
+                return elem_key
+        return None
 
     @staticmethod
     def _describe_path(path: list[tuple[type | str, str | None]], leaf: str) -> str:
@@ -1309,13 +1494,13 @@ class Container:
             # plain dict lookup with no coroutine churn.
             ms = bind(_MISSING, "m")
             if lifestyle == LifeStyle.SINGLETON:
-                ik = bind((node_key, reg), "ik")
+                ik = bind(_instance_key(node_key, reg), "ik")
                 sg = bind(self._singletons.get, "sg")
                 prelude.append(f"{var} = {sg}({ik}, {ms})")
                 prelude.append(f"if {var} is {ms}:")
                 prelude.append(f"    {var} = await {sym}(scope)")
             elif lifestyle == LifeStyle.SCOPED:
-                ik = bind((node_key, reg), "ik")
+                ik = bind(_instance_key(node_key, reg), "ik")
                 prelude.append(f"{var} = scope._scoped_instances.get({ik}, {ms})")
                 prelude.append(f"if {var} is {ms}:")
                 prelude.append(f"    {var} = await {sym}(scope)")
@@ -1478,7 +1663,7 @@ class Container:
         if registration.lifestyle == LifeStyle.TRANSIENT:
             return create_raw, needs_scope
 
-        instance_key = (key, registration)
+        instance_key = _instance_key(key, registration)
         if registration.lifestyle == LifeStyle.SINGLETON:
             sentinel = object()
             cached_instance = [sentinel]
@@ -1550,7 +1735,7 @@ class Container:
         if fast_creator is not None:
             return fast_creator(scope)
 
-        instance_key = (key, registration)
+        instance_key = _instance_key(key, registration)
         if registration.kind == RegistrationType.INSTANCE:
             return registration.instance
 
@@ -1653,10 +1838,23 @@ class Container:
                 # `from __future__ import annotations`) resolves by matching a
                 # registered class by name — the same rule validate() uses, so
                 # resolve() and validate() never disagree about it.
-                canonical = self._get_validation_key(dependency_key[0])
+                canonical = self._get_validation_key(
+                    dependency_key[0], dependency_key[1]
+                )
                 if canonical[0] is not dependency_key[0]:
                     dependency_key = (canonical[0], dependency_key[1])
                     registrations = self._registrations.get(dependency_key)
+        if not registrations:
+            collection_key = self._resolve_collection_key(
+                dependency_type,
+                dependency_key[1] if dependency_key is not None else None,
+            )
+            if collection_key is not None:
+                elem_regs = self._registrations.get(collection_key, [])
+                return [
+                    self._get_instance_from_registration(reg, scope, collection_key)
+                    for reg in elem_regs
+                ]
         if registrations:
             registration = registrations[0]
             assert dependency_key is not None  # implied by a found registration
@@ -1671,7 +1869,7 @@ class Container:
                     required_by=self._describe_owner(owner, dependency_plan.name),
                 )
 
-            instance_key = (key, registration)
+            instance_key = _instance_key(key, registration)
             lifestyle = registration.lifestyle
             if lifestyle == LifeStyle.SINGLETON:
                 existing = self._singletons.get(instance_key, _MISSING)
@@ -1862,7 +2060,7 @@ class Container:
                 return scope._context[key[0]]
             raise ContextValueMissingException(_describe_service(key[0]))
 
-        instance_key = (key, registration)
+        instance_key = _instance_key(key, registration)
         lifestyle = registration.lifestyle
         if lifestyle == LifeStyle.SINGLETON:
             existing = self._singletons.get(instance_key, _MISSING)
@@ -2025,9 +2223,22 @@ class Container:
         if dependency_key is not None:
             registrations = self._registrations.get(dependency_key)
             if not registrations and isinstance(dependency_type, str):
-                fallback = self._get_validation_key(dependency_type)
+                fallback = self._get_validation_key(dependency_type, dependency_key[1])
                 dependency_key = (fallback[0], dependency_key[1])
                 registrations = self._registrations.get(dependency_key)
+        if not registrations:
+            collection_key = self._resolve_collection_key(
+                dependency_type,
+                dependency_key[1] if dependency_key is not None else None,
+            )
+            if collection_key is not None:
+                elem_regs = self._registrations.get(collection_key, [])
+                return [
+                    await self._aget_instance_from_registration(
+                        reg, scope, collection_key, resolving
+                    )
+                    for reg in elem_regs
+                ]
         if registrations and dependency_key is not None:
             return await self._aget_instance_from_registration(
                 registrations[0], scope, dependency_key, resolving
@@ -2128,10 +2339,18 @@ class Container:
         interface: type,
         implementation: type | None = None,
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a class created once and shared (singleton)."""
         self.register(
-            interface, implementation, lifestyle=LifeStyle.SINGLETON, name=name
+            interface,
+            implementation,
+            lifestyle=LifeStyle.SINGLETON,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
         )
 
     def add_transient(
@@ -2139,10 +2358,18 @@ class Container:
         interface: type,
         implementation: type | None = None,
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a class created fresh on every resolve (transient)."""
         self.register(
-            interface, implementation, lifestyle=LifeStyle.TRANSIENT, name=name
+            interface,
+            implementation,
+            lifestyle=LifeStyle.TRANSIENT,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
         )
 
     def add_scoped(
@@ -2150,19 +2377,37 @@ class Container:
         interface: type,
         implementation: type | None = None,
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a class created once per scope (scoped)."""
-        self.register(interface, implementation, lifestyle=LifeStyle.SCOPED, name=name)
+        self.register(
+            interface,
+            implementation,
+            lifestyle=LifeStyle.SCOPED,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
 
     def add_singleton_factory(
         self,
         interface: type,
         factory: Callable[..., Any],
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a factory whose result is built once and shared (singleton)."""
         self.register_factory(
-            interface, factory, lifestyle=LifeStyle.SINGLETON, name=name
+            interface,
+            factory,
+            lifestyle=LifeStyle.SINGLETON,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
         )
 
     def add_transient_factory(
@@ -2170,10 +2415,18 @@ class Container:
         interface: type,
         factory: Callable[..., Any],
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a factory invoked on every resolve (transient)."""
         self.register_factory(
-            interface, factory, lifestyle=LifeStyle.TRANSIENT, name=name
+            interface,
+            factory,
+            lifestyle=LifeStyle.TRANSIENT,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
         )
 
     def add_scoped_factory(
@@ -2181,7 +2434,17 @@ class Container:
         interface: type,
         factory: Callable[..., Any],
         name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
     ) -> None:
         """Register a factory invoked once per scope (scoped). Async-generator
         factories yield a scoped resource finalized when the scope exits."""
-        self.register_factory(interface, factory, lifestyle=LifeStyle.SCOPED, name=name)
+        self.register_factory(
+            interface,
+            factory,
+            lifestyle=LifeStyle.SCOPED,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )

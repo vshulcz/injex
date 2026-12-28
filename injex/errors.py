@@ -16,6 +16,17 @@ class ServiceNotRegisteredException(DIException):
         super().__init__(message)
 
 
+class DuplicateRegistrationException(DIException):
+    def __init__(self, interface: type | str, name: str | None = None) -> None:
+        desc = _describe_service(interface)
+        if name is not None:
+            desc += f" named '{name}'"
+        super().__init__(
+            f"Service for interface '{desc}' is already registered. "
+            "Pass allow_multiple=True for multi-bindings or use container.override()."
+        )
+
+
 class CyclicDependencyException(DIException):
     def __init__(self, cls: type | str):
         super().__init__(f"Cyclic dependency detected: {_describe_service(cls)}.")
