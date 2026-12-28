@@ -40,6 +40,9 @@ sanic = ["sanic>=23.0"]
 [project.scripts]
 injex = "injex.cli:main"
 
+[project.entry-points.pytest11]
+injex = "injex.ext.pytest"
+
 [tool.uv]
 # fastapi/httpx are intentionally NOT here: the type-check and FastAPI jobs add
 # them per-job (they pull pydantic-core, which has no wheel for Python 3.14 yet).
@@ -116,7 +119,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=injex --cov-report=term-missing"
+# Prevent the pytest11 entry point from importing injex before pytest-cov starts.
+addopts = "-p no:injex --cov=injex --cov-report=term-missing"
 
 [tool.coverage.run]
 source = ["injex"]

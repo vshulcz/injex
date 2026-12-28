@@ -322,6 +322,9 @@ class Module:
     def include(self, *registrars: Module | Callable[[Any], Any]) -> Module:
         return self._record("include", *registrars)
 
+    def mark_external(self, *interfaces: type | str, name: str | None = None) -> Module:
+        return self._record("mark_external", *interfaces, name=name)
+
     def apply(self, container: Any) -> None:
         for method, args, kwargs in self._steps:
             getattr(container, method)(*args, **kwargs)

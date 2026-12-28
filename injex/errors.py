@@ -108,6 +108,18 @@ class ContainerValidationException(DIException):
         )
 
 
+class UnmockedDependencyException(DIException):
+    def __init__(self, interface: type | str, name: str | None = None) -> None:
+        desc = _describe_service(interface)
+        if name is not None:
+            desc += f" named '{name}'"
+        super().__init__(
+            f"Unmocked external dependency '{desc}' was resolved inside an isolated "
+            "test context. Override it explicitly via isolated(..., overrides={...}) "
+            "or container.override(...)."
+        )
+
+
 def _describe_service(service: type | str) -> str:
     if isinstance(service, str):
         return service
