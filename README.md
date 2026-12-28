@@ -342,6 +342,7 @@ with the modern full-featured ones — **dishka** and **Wireup** — see
   [Migrating from a factories module](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-factories.md) ·
   [Performance](https://github.com/vshulcz/injex/blob/main/docs/performance.md)
 - Examples:
+  [one scope per background job](https://github.com/vshulcz/injex/blob/main/examples/worker.py),
   [shared FastAPI + worker + tests](https://github.com/vshulcz/injex/tree/main/examples/shared_graph),
   [clean architecture](https://github.com/vshulcz/injex/blob/main/examples/clean_architecture.py),
   [FastAPI integration](https://github.com/vshulcz/injex/blob/main/examples/fastapi_ext.py),
