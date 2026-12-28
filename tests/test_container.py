@@ -1184,6 +1184,7 @@ class TestContainer(unittest.TestCase):
             "PropertyInjectionException",
             "Scope",
             "ServiceNotRegisteredException",
+            "UnmockedDependencyException",
             "ValidationError",
             "inject",
             "injectable",

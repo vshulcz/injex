@@ -267,6 +267,7 @@ class Container:
         "_async_inflight",
         "_async_resource_keys",
         "_async_stack",
+        "_externals",
         "_forbidden_rules",
         "_noscope_creators",
         "_registrations",
@@ -282,6 +283,7 @@ class Container:
 
     def __init__(self, *, strict: bool = False) -> None:
         self._strict = strict
+        self._externals: set[tuple[type | str, str | None]] = set()
         self._forbidden_rules: list[ForbiddenRule] = []
         self._registrations: dict[
             tuple[type | str, str | None], list[Registration]
@@ -867,6 +869,19 @@ class Container:
         src = source if isinstance(source, str) else _describe_service(source)
         dst = target if isinstance(target, str) else _describe_service(target)
         self._forbidden_rules.append(ForbiddenRule(src, dst, reason=reason))
+        return self
+
+    def mark_external(
+        self, *interfaces: type | str, name: str | None = None
+    ) -> "Container":
+        """Mark services that touch external I/O (DB, HTTP, queues, mailers).
+
+        Has zero runtime overhead in production; ``injex.testing.isolated()``
+        automatically blocks resolution of marked services unless explicitly
+        overridden in a test.
+        """
+        for interface in interfaces:
+            self._externals.add((interface, name))
         return self
 
     def validate(

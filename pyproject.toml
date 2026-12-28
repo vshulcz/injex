@@ -40,6 +40,9 @@ sanic = ["sanic>=23.0"]
 [project.scripts]
 injex = "injex.cli:main"
 
+[project.entry-points.pytest11]
+injex = "injex.ext.pytest"
+
 [tool.uv]
 # fastapi/httpx are intentionally NOT here: the type-check and FastAPI jobs add
 # them per-job (they pull pydantic-core, which has no wheel for Python 3.14 yet).

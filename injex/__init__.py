@@ -12,6 +12,7 @@ from .errors import (
     MissingTypeAnnotationException,
     PropertyInjectionException,
     ServiceNotRegisteredException,
+    UnmockedDependencyException,
     ValidationError,
 )
 from .errors import (
@@ -81,6 +82,7 @@ __all__ = [
     "PropertyInjectionException",
     "Scope",
     "ServiceNotRegisteredException",
+    "UnmockedDependencyException",
     "ValidationError",
     "inject",
     "injectable",
