@@ -67,7 +67,7 @@ def test_injected_marker_in_sync_and_async_tasks() -> None:
     async def async_session_factory():
         events.append("aopen")
         try:
-            yield "asess"
+            yield "async_sess"
         finally:
             events.append("aclose")
 
@@ -94,7 +94,7 @@ def test_injected_marker_in_sync_and_async_tasks() -> None:
     assert events == ["open", "close"]
 
     assert list(inspect.signature(async_job).parameters) == ["job_id"]
-    assert asyncio.run(async_job(2)) == "2:asess"
+    assert asyncio.run(async_job(2)) == "2:async_sess"
     assert events == ["open", "close", "aopen", "aclose"]
 
 
