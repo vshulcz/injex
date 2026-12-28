@@ -7,6 +7,41 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-28
+
+### Added
+
+- Captive-dependency detection in `validate()` and `assert_valid()`, flagging
+  singletons that depend on scoped services. `ValidationError` now includes
+  structured `code` and `path` fields.
+- `python -m injex check --format text|json` for machine-readable CI output,
+  with clean error reporting when the container builder raises.
+- Shared FastAPI + background worker + pytest example (`examples/shared_graph/`)
+  and a standalone scoped worker example (`examples/worker.py`).
+
+### Changed
+
+- `OverrideContext` (`override()` and `overrides()`) snapshots `_singletons`,
+  evicts only the overridden key and transitively dependent singletons, and
+  restores the snapshot on exit so unrelated warmed singletons stay intact.
+- `injex.ext.starlette.InjexMiddleware` is now pure ASGI middleware rather than
+  `BaseHTTPMiddleware`, avoiding response buffering and streaming issues.
+- `injex.ext.fastapi.setup_injex()` composes cleanly with an existing
+  `app.router.lifespan_context`.
+- Benchmarks now assert graph equivalence across containers and include a
+  scoped resource lifecycle benchmark (`benchmarks/resolve_scoped.py`).
+
+### Fixed
+
+- Resolving a non-singleton generator or async-generator resource directly on
+  the root `Container` now raises instead of leaking unclosed resources.
+- Concurrent `aresolve()` on a singleton shields the shared creation task so
+  one cancelled waiter does not abort the build for other callers.
+- Fixed async flat-creator scope propagation, postponed annotation fallback,
+  exception propagation in `Scope.__exit__` and `AsyncScope.__aexit__`, and
+  sync generator resources inside `Container.call()` / async scopes.
+- Removed an unused `# type: ignore` in `injex/ext/quart.py`.
+
 ## [1.9.0] - 2026-07-28
 
 ### Added
