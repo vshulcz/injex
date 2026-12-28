@@ -26,7 +26,19 @@ from .errors import (
     ValidationError,
     _describe_service,
 )
-from .graph import GraphNode
+from .graph import (
+    ForbiddenRule,
+    GraphNode,
+)
+from .graph import (
+    explain_graph as _explain_graph,
+)
+from .graph import (
+    find_forbidden_dependencies as _find_forbidden_dependencies,
+)
+from .graph import (
+    find_unreachable_nodes as _find_unreachable_nodes,
+)
 from .graph import render as _render_graph
 from .planning import (
     _cached_injected_properties,
@@ -255,6 +267,7 @@ class Container:
         "_async_inflight",
         "_async_resource_keys",
         "_async_stack",
+        "_forbidden_rules",
         "_noscope_creators",
         "_registrations",
         "_resolving_local",
@@ -269,6 +282,7 @@ class Container:
 
     def __init__(self, *, strict: bool = False) -> None:
         self._strict = strict
+        self._forbidden_rules: list[ForbiddenRule] = []
         self._registrations: dict[
             tuple[type | str, str | None], list[Registration]
         ] = {}
@@ -838,7 +852,29 @@ class Container:
                     )
             return func(**kwargs)
 
-    def validate(self) -> list[ValidationError]:
+    def forbid_dependency(
+        self,
+        source: type | str,
+        target: type | str,
+        *,
+        reason: str | None = None,
+    ) -> "Container":
+        """Declare an architectural boundary checked by ``validate()``.
+
+        ``source`` and ``target`` may be Python module prefixes
+        (e.g. ``"myapp.domain"``, ``"myapp.infra"``), service names, or types.
+        """
+        src = source if isinstance(source, str) else _describe_service(source)
+        dst = target if isinstance(target, str) else _describe_service(target)
+        self._forbidden_rules.append(ForbiddenRule(src, dst, reason=reason))
+        return self
+
+    def validate(
+        self,
+        *,
+        roots: Iterable[type | str] | None = None,
+        forbidden_rules: Iterable[ForbiddenRule] = (),
+    ) -> list[ValidationError]:
         """Validate registered dependency graphs without creating service instances."""
         errors: list[ValidationError] = []
         seen: set[tuple[Any, str | None, str]] = set()
@@ -852,21 +888,61 @@ class Container:
                     if marker not in seen:
                         seen.add(marker)
                         errors.append(error)
+
+        all_rules = [*self._forbidden_rules, *forbidden_rules]
+        nodes: list[GraphNode] | None = None
+        if all_rules:
+            nodes = self._build_graph_nodes()
+            for violation in _find_forbidden_dependencies(nodes, all_rules):
+                chain = " -> ".join(violation.path)
+                rule = violation.rule
+                message = (
+                    f"Forbidden dependency '{rule.source}' -> '{rule.target}': {chain}."
+                )
+                if rule.reason:
+                    message += f" ({rule.reason})"
+                errors.append(
+                    ValidationError(
+                        service=violation.path[0],
+                        name=None,
+                        message=message,
+                        code="forbidden_dependency",
+                        path=violation.path,
+                    )
+                )
+
+        if roots is not None:
+            if nodes is None:
+                nodes = self._build_graph_nodes()
+            root_labels = [
+                r if isinstance(r, str) else _describe_service(r) for r in roots
+            ]
+            seen_unused: set[str] = set()
+            for node in _find_unreachable_nodes(nodes, root_labels):
+                if node.label in seen_unused:
+                    continue
+                seen_unused.add(node.label)
+                errors.append(
+                    ValidationError(
+                        service=node.label,
+                        name=None,
+                        message=(
+                            f"Registration '{node.label}' is unreachable from "
+                            f"roots: {', '.join(root_labels)}."
+                        ),
+                        code="unused_registration",
+                    )
+                )
+
         return errors
 
-    def assert_valid(self) -> None:
+    def assert_valid(self, *, roots: Iterable[type | str] | None = None) -> None:
         """Raise ContainerValidationException when any registration is invalid."""
-        errors = self.validate()
+        errors = self.validate(roots=roots)
         if errors:
             raise ContainerValidationException(errors)
 
-    def graph(self, fmt: str = "text") -> str:
-        """Render the registered dependency graph without constructing anything.
-
-        ``fmt`` is "text" (indented adjacency list), "mermaid", or "dot". Returns
-        a string to print, commit as a snapshot, or paste into a Mermaid/Graphviz
-        renderer — zero dependencies. Dependencies that are not registered are
-        marked so gaps in the graph are visible at a glance."""
+    def _build_graph_nodes(self) -> list[GraphNode]:
         nodes: list[GraphNode] = []
         for (interface, name), registrations in self._registrations.items():
             for registration in registrations:
@@ -883,13 +959,22 @@ class Container:
                         *service_plan.dependencies,
                         *service_plan.property_dependencies,
                     )
+                    module_name = getattr(registration.implementation, "__module__", "")
                 elif (
                     registration.kind == RegistrationType.FACTORY
                     and registration.factory is not None
                 ):
                     plan_deps = self._get_factory_plan(registration).dependencies
+                    module_name = getattr(registration.factory, "__module__", "")
+                elif (
+                    registration.kind == RegistrationType.INSTANCE
+                    and registration.instance is not None
+                ):
+                    plan_deps = ()
+                    module_name = getattr(type(registration.instance), "__module__", "")
                 else:
                     plan_deps = ()
+                    module_name = getattr(interface, "__module__", "")
 
                 deps: list[tuple[str, bool, bool]] = []
                 for dep in plan_deps:
@@ -901,12 +986,15 @@ class Container:
                     dep_name = dep.dependency_key[1] if dep.dependency_key else None
                     base_key = self._get_validation_key(dep.dependency_type, dep_name)
                     registered = (base_key[0], dep_name) in self._registrations
+                    dep_target: Any = base_key[0] if registered else dep.dependency_type
                     if not registered:
-                        registered = (
-                            self._resolve_collection_key(dep.dependency_type, dep_name)
-                            is not None
+                        collection_key = self._resolve_collection_key(
+                            dep.dependency_type, dep_name
                         )
-                    dep_label = _describe_service(dep.dependency_type)
+                        if collection_key is not None:
+                            registered = True
+                            dep_target = collection_key[0]
+                    dep_label = _describe_service(dep_target)
                     if dep_name is not None:
                         dep_label += f" named '{dep_name}'"
                     deps.append(
@@ -919,8 +1007,32 @@ class Container:
                     kind = "context"
                 else:
                     kind = registration.lifestyle
-                nodes.append(GraphNode(label, kind, tuple(deps)))
-        return _render_graph(nodes, fmt)
+                nodes.append(
+                    GraphNode(
+                        label=label,
+                        kind=kind,
+                        deps=tuple(deps),
+                        module=module_name,
+                        is_async=registration.is_async,
+                        is_resource=registration.is_resource,
+                    )
+                )
+        return nodes
+
+    def graph(self, fmt: str = "text") -> str:
+        """Render the registered dependency graph without constructing anything.
+
+        ``fmt`` is "text" (indented adjacency list), "mermaid", "dot", or
+        "json" (deterministic snapshot for CI diffing). Returns a string —
+        zero dependencies."""
+        return _render_graph(self._build_graph_nodes(), fmt)
+
+    def explain(self, interface: type | str, name: str | None = None) -> str:
+        """Render the resolution tree for ``interface`` without constructing it."""
+        label = _describe_service(interface)
+        if name is not None:
+            label += f" named '{name}'"
+        return _explain_graph(self._build_graph_nodes(), label)
 
     def _resolve_in_scope(
         self, interface: type | str, scope: Scope, name: str | None = None
