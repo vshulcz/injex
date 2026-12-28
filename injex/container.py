@@ -2,7 +2,8 @@ import asyncio
 import difflib
 import inspect
 import threading
-from collections.abc import Callable, Iterable, Sequence
+import time
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
 from typing import (
     Any,
@@ -63,6 +64,7 @@ from .registry import (
     Registration,
     RegistrationType,
 )
+from .trace import TraceEvent, TraceReport
 
 _MISSING = object()
 
@@ -278,6 +280,8 @@ class Container:
         "_strict",
         "_sync_resource_keys",
         "_sync_stack",
+        "_trace_depth",
+        "_trace_report",
         "_version",
     )
 
@@ -285,6 +289,8 @@ class Container:
         self._strict = strict
         self._externals: set[tuple[type | str, str | None]] = set()
         self._forbidden_rules: list[ForbiddenRule] = []
+        self._trace_report: TraceReport | None = None
+        self._trace_depth: int = 0
         self._registrations: dict[
             tuple[type | str, str | None], list[Registration]
         ] = {}
@@ -711,6 +717,8 @@ class Container:
     def _prime_noscope_creator(
         self, interface: type | str
     ) -> Callable[[Any], Any] | None:
+        if self._trace_report is not None:
+            return None
         creator: Callable[[Any], Any] | None = None
         registrations = self._registrations.get((interface, None))
         if registrations:
@@ -736,6 +744,8 @@ class Container:
         (scoped services). It is the same flat/fast creator the container builds,
         called with the live scope so scoped instances cache in it — replacing
         the interpreted walk for the common request pattern."""
+        if self._trace_report is not None:
+            return None
         creator: Callable[[Any], Any] | None = None
         registrations = self._registrations.get((interface, None))
         if registrations:
@@ -1048,6 +1058,31 @@ class Container:
         if name is not None:
             label += f" named '{name}'"
         return _explain_graph(self._build_graph_nodes(), label)
+
+    @contextmanager
+    def trace(self) -> Iterator[TraceReport]:
+        """Record timings and cache hits for resolutions inside this block.
+
+        Compiled fast creators are temporarily bypassed while tracing is active
+        and resume with zero overhead as soon as the context exits. Works for
+        both sync (``resolve``) and async (``aresolve``) resolutions.
+        """
+        report = TraceReport()
+        previous_report = self._trace_report
+        previous_depth = self._trace_depth
+        self._trace_report = report
+        self._trace_depth = 0
+        self._noscope_creators.clear()
+        self._scope_creators.clear()
+        self._async_creators.clear()
+        try:
+            yield report
+        finally:
+            self._trace_report = previous_report
+            self._trace_depth = previous_depth
+            self._noscope_creators.clear()
+            self._scope_creators.clear()
+            self._async_creators.clear()
 
     def _resolve_in_scope(
         self, interface: type | str, scope: Scope, name: str | None = None
@@ -1403,6 +1438,8 @@ class Container:
         registration: Registration,
         key: tuple[type | str, str | None],
     ) -> Callable[[Scope], Any] | None:
+        if self._trace_report is not None:
+            return None
         if registration.fast_creator_version == self._version:
             return registration.fast_creator
 
@@ -1553,6 +1590,8 @@ class Container:
     def _get_async_creator(
         self, interface: type | str, name: str | None
     ) -> tuple[Callable[[Any], Any], bool] | None:
+        if self._trace_report is not None:
+            return None
         # Cache under the bare interface for the common name=None case so the
         # hot path does a direct dict lookup with no per-call tuple allocation.
         cache_key: Any = interface if name is None else (interface, name)
@@ -1847,12 +1886,91 @@ class Container:
                 self._sync_resource_keys.add(instance_key)
             return instance
 
+    @staticmethod
+    def _trace_service_label(key: tuple[type | str, str | None]) -> str:
+        label = _describe_service(key[0])
+        if key[1] is not None:
+            label += f" named '{key[1]}'"
+        return label
+
+    def _traced_get_instance(
+        self,
+        registration: Registration,
+        scope: Scope,
+        key: tuple[type | str, str | None],
+    ) -> Any:
+        report = self._trace_report
+        assert report is not None
+        depth = self._trace_depth
+        slot = len(report.events)
+        report.events.append(
+            TraceEvent(
+                service=self._trace_service_label(key),
+                lifestyle=registration.lifestyle,
+                cached=False,
+                duration_ms=0.0,
+                depth=depth,
+                async_resolved=False,
+            )
+        )
+        start = time.perf_counter()
+        cached = False
+        kind = registration.kind
+        lifestyle = (
+            "instance"
+            if kind == RegistrationType.INSTANCE
+            else (
+                "context"
+                if kind == RegistrationType.CONTEXT
+                else registration.lifestyle
+            )
+        )
+        self._trace_depth = depth + 1
+        try:
+            if kind == RegistrationType.CONTEXT:
+                if key[0] in scope._context:
+                    cached = True
+                    return scope._context[key[0]]
+                raise ContextValueMissingException(_describe_service(key[0]))
+            if kind == RegistrationType.INSTANCE:
+                cached = True
+                return registration.instance
+
+            instance_key = _instance_key(key, registration)
+            if registration.lifestyle == LifeStyle.SINGLETON:
+                existing = self._singletons.get(instance_key, _MISSING)
+                if existing is not _MISSING:
+                    cached = True
+                    return existing
+                return self._get_or_create_singleton(instance_key, registration, scope)
+            if registration.lifestyle == LifeStyle.SCOPED:
+                if instance_key in scope._scoped_instances:
+                    cached = True
+                    return scope._scoped_instances[instance_key]
+                instance = self._create_instance_from_registration(registration, scope)
+                scope._scoped_instances[instance_key] = instance
+                return instance
+            return self._create_instance_from_registration(registration, scope)
+        finally:
+            self._trace_depth = depth
+            duration_ms = (time.perf_counter() - start) * 1000.0
+            report.events[slot] = TraceEvent(
+                service=self._trace_service_label(key),
+                lifestyle=lifestyle,
+                cached=cached,
+                duration_ms=duration_ms,
+                depth=depth,
+                async_resolved=False,
+            )
+
     def _get_instance_from_registration(
         self,
         registration: Registration,
         scope: Scope,
         key: tuple[type | str, str | None],
     ) -> Any:
+        if self._trace_report is not None:
+            return self._traced_get_instance(registration, scope, key)
         if registration.kind == RegistrationType.CONTEXT:
             if key[0] in scope._context:
                 return scope._context[key[0]]
@@ -1986,6 +2104,8 @@ class Container:
             registration = registrations[0]
             assert dependency_key is not None  # implied by a found registration
             key = dependency_key
+            if self._trace_report is not None:
+                return self._traced_get_instance(registration, scope, key)
             if registration.kind == RegistrationType.INSTANCE:
                 return registration.instance
             if registration.kind == RegistrationType.CONTEXT:
@@ -2173,6 +2293,83 @@ class Container:
             registrations[0], scope, key, resolving
         )
 
+    async def _traced_aget_instance(
+        self,
+        registration: Registration,
+        scope: AsyncScope,
+        key: tuple[type | str, str | None],
+        resolving: set[Any],
+    ) -> Any:
+        report = self._trace_report
+        assert report is not None
+        depth = self._trace_depth
+        slot = len(report.events)
+        report.events.append(
+            TraceEvent(
+                service=self._trace_service_label(key),
+                lifestyle=registration.lifestyle,
+                cached=False,
+                duration_ms=0.0,
+                depth=depth,
+                async_resolved=True,
+            )
+        )
+        start = time.perf_counter()
+        cached = False
+        kind = registration.kind
+        lifestyle = (
+            "instance"
+            if kind == RegistrationType.INSTANCE
+            else (
+                "context"
+                if kind == RegistrationType.CONTEXT
+                else registration.lifestyle
+            )
+        )
+        self._trace_depth = depth + 1
+        try:
+            if kind == RegistrationType.INSTANCE:
+                cached = True
+                return registration.instance
+            if kind == RegistrationType.CONTEXT:
+                if key[0] in scope._context:
+                    cached = True
+                    return scope._context[key[0]]
+                raise ContextValueMissingException(_describe_service(key[0]))
+
+            instance_key = _instance_key(key, registration)
+            if registration.lifestyle == LifeStyle.SINGLETON:
+                existing = self._singletons.get(instance_key, _MISSING)
+                if existing is not _MISSING:
+                    cached = True
+                    return existing
+                return await self._aget_or_create_singleton(
+                    instance_key, registration, scope, resolving
+                )
+            if registration.lifestyle == LifeStyle.SCOPED:
+                if instance_key in scope._scoped_instances:
+                    cached = True
+                    return scope._scoped_instances[instance_key]
+                instance = await self._acreate_instance_from_registration(
+                    registration, scope, resolving, singleton=False
+                )
+                scope._scoped_instances[instance_key] = instance
+                return instance
+            return await self._acreate_instance_from_registration(
+                registration, scope, resolving, singleton=False
+            )
+        finally:
+            self._trace_depth = depth
+            duration_ms = (time.perf_counter() - start) * 1000.0
+            report.events[slot] = TraceEvent(
+                service=self._trace_service_label(key),
+                lifestyle=lifestyle,
+                cached=cached,
+                duration_ms=duration_ms,
+                depth=depth,
+                async_resolved=True,
+            )
+
     async def _aget_instance_from_registration(
         self,
         registration: Registration,
@@ -2180,6 +2377,8 @@ class Container:
         key: tuple[type | str, str | None],
         resolving: set[Any],
     ) -> Any:
+        if self._trace_report is not None:
+            return await self._traced_aget_instance(registration, scope, key, resolving)
         if registration.kind == RegistrationType.INSTANCE:
             return registration.instance
         if registration.kind == RegistrationType.CONTEXT:
