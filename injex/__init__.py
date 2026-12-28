@@ -7,6 +7,7 @@ from .errors import (
     ContextValueMissingException,
     CyclicDependencyException,
     DIException,
+    DuplicateRegistrationException,
     InvalidLifestyleException,
     MissingTypeAnnotationException,
     PropertyInjectionException,
@@ -17,6 +18,7 @@ from .errors import (
     _describe_service as _describe_service,
 )
 from .planning import (
+    Injected,
     Named,
     inject,
 )
@@ -46,6 +48,7 @@ from .planning import (
 )
 from .registry import (
     LifeStyle,
+    Module,
 )
 from .registry import (
     OverrideContext as OverrideContext,
@@ -68,9 +71,12 @@ __all__ = [
     "ContextValueMissingException",
     "CyclicDependencyException",
     "DIException",
+    "DuplicateRegistrationException",
+    "Injected",
     "InvalidLifestyleException",
     "LifeStyle",
     "MissingTypeAnnotationException",
+    "Module",
     "Named",
     "PropertyInjectionException",
     "Scope",

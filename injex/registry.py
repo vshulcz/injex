@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from .planning import _FactoryPlan, _ServicePlan
@@ -27,7 +27,7 @@ def injectable(
     *,
     lifestyle: str = LifeStyle.TRANSIENT,
     name: str | None = None,
-    provides: type | None = None,
+    provides: type | Iterable[type] | None = None,
 ) -> Any:
     """Mark a class for `container.scan()` to register automatically.
 
@@ -50,6 +50,7 @@ def injectable(
 
 class Registration:
     __slots__ = (
+        "cache_key",
         "factory",
         "fast_creator",
         "fast_creator_needs_scope",
@@ -77,6 +78,7 @@ class Registration:
         self.factory = factory
         self.instance = instance
         self.lifestyle = lifestyle
+        self.cache_key: Any = None
         self.plan: _ServicePlan | _FactoryPlan | None = None
         self.fast_creator: Callable[[Any], Any] | None = None
         self.fast_creator_version = -1
@@ -123,3 +125,203 @@ class OverrideContext:
         self.container._singletons.clear()
         self.container._singletons.update(self._previous_singletons)
         self.container._invalidate_fast_creators()
+
+
+class Module:
+    """Reusable registration blueprint applied to one or more containers.
+
+    Compose large graphs out of plain modules without sharing runtime state::
+
+        db = Module()
+        db.add_singleton(PgRepo, provides=[UserReader, UserWriter])
+
+        container = Container().include(db, register_billing)
+    """
+
+    __slots__ = ("_steps",)
+
+    def __init__(self) -> None:
+        self._steps: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+    def _record(self, method: str, *args: Any, **kwargs: Any) -> Module:
+        self._steps.append((method, args, kwargs))
+        return self
+
+    def register(
+        self,
+        interface: type,
+        implementation: type | None = None,
+        lifestyle: str = LifeStyle.TRANSIENT,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "register",
+            interface,
+            implementation,
+            lifestyle=lifestyle,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def register_factory(
+        self,
+        interface: type,
+        factory: Callable[..., Any],
+        lifestyle: str = LifeStyle.TRANSIENT,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "register_factory",
+            interface,
+            factory,
+            lifestyle=lifestyle,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_singleton(
+        self,
+        interface: type,
+        implementation: type | None = None,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_singleton",
+            interface,
+            implementation,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_transient(
+        self,
+        interface: type,
+        implementation: type | None = None,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_transient",
+            interface,
+            implementation,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_scoped(
+        self,
+        interface: type,
+        implementation: type | None = None,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_scoped",
+            interface,
+            implementation,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_singleton_factory(
+        self,
+        interface: type,
+        factory: Callable[..., Any],
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_singleton_factory",
+            interface,
+            factory,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_transient_factory(
+        self,
+        interface: type,
+        factory: Callable[..., Any],
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_transient_factory",
+            interface,
+            factory,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_scoped_factory(
+        self,
+        interface: type,
+        factory: Callable[..., Any],
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_scoped_factory",
+            interface,
+            factory,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_instance(
+        self,
+        interface: type,
+        instance: Any,
+        name: str | None = None,
+        *,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> Module:
+        return self._record(
+            "add_instance",
+            interface,
+            instance,
+            name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_context(self, interface: type, *, allow_multiple: bool = False) -> Module:
+        return self._record("add_context", interface, allow_multiple=allow_multiple)
+
+    def scan(self, *sources: Any) -> Module:
+        return self._record("scan", *sources)
+
+    def include(self, *registrars: Module | Callable[[Any], Any]) -> Module:
+        return self._record("include", *registrars)
+
+    def apply(self, container: Any) -> None:
+        for method, args, kwargs in self._steps:
+            getattr(container, method)(*args, **kwargs)

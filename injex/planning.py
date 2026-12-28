@@ -1,3 +1,4 @@
+import importlib
 import inspect
 import types
 from collections.abc import Callable
@@ -6,12 +7,58 @@ from functools import cache
 from typing import (
     Annotated,
     Any,
+    TypeAlias,
+    TypeVar,
     Union,
     cast,
     get_args,
     get_origin,
     get_type_hints,
 )
+
+T = TypeVar("T")
+
+
+class _InjectedMarker:
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "Injected"
+
+    def __get_pydantic_core_schema__(self, _source_type: Any, _handler: Any) -> Any:
+        # Allow FastAPI/Pydantic v2 route decorators to register endpoints
+        # annotated with Injected[T] before setup_injex(app, container) rewrites
+        # them to Depends(Provide(...)). Imported lazily to stay zero-dependency.
+        pydantic_core = importlib.import_module("pydantic_core")
+        return pydantic_core.core_schema.any_schema()
+
+
+_INJECTED = _InjectedMarker()
+Injected: TypeAlias = Annotated[T, _INJECTED]
+
+
+def _extract_injected(annotation: Any) -> tuple[bool, Any, str | None]:
+    """Return ``(is_injected, inner_type, name)`` for an annotation.
+
+    Recognises ``Injected[T]`` as well as nested ``Named(...)`` metadata such as
+    ``Injected[Annotated[T, Named("primary")]]`` or
+    ``Annotated[Injected[T], Named("primary")]``.
+    """
+    if get_origin(annotation) is Annotated:
+        args = get_args(annotation)
+        meta = args[1:]
+        if any(isinstance(m, _InjectedMarker) for m in meta):
+            name = next((m.name for m in meta if isinstance(m, Named)), None)
+            inner = args[0]
+            if get_origin(inner) is Annotated:
+                inner_args = get_args(inner)
+                if name is None:
+                    name = next(
+                        (m.name for m in inner_args[1:] if isinstance(m, Named)), None
+                    )
+                inner = inner_args[0]
+            return True, inner, name
+    return False, annotation, None
 
 
 @dataclass(frozen=True)
