@@ -1,7 +1,13 @@
-"""Command line entry point: ``python -m injex check <module>:<attr>``.
+"""Command line entry point for Injex graph validation and inspection.
 
-Validates a container's dependency graph in CI without constructing anything,
-exiting non-zero when the graph is incomplete. Standard library only."""
+Subcommands:
+    injex check <module>:<attr> [--format text|json] [--forbid SRC:DST]...
+                                [--snapshot FILE] [--root SERVICE]...
+    injex graph <module>:<attr> [--format text|mermaid|dot|json]
+    injex explain <module>:<attr> <service> [--name NAME]
+    injex diff <old> <new> [--format text|json] [--fail-on-diff]
+
+Standard library only."""
 
 from __future__ import annotations
 
@@ -9,11 +15,13 @@ import argparse
 import importlib
 import json
 import os
+import pathlib
 import sys
 from typing import Any
 
 from .container import Container
 from .errors import ContainerValidationException, ValidationError, _describe_service
+from .graph import ForbiddenRule, GraphNode, diff_graphs, from_json
 
 
 def _load_container(spec: str) -> Container:
@@ -57,6 +65,33 @@ def _load_container(spec: str) -> Container:
     return target
 
 
+def _load_graph_nodes(source: str) -> list[GraphNode]:
+    """Load graph nodes from either a JSON snapshot file or a ``module:attr`` spec."""
+    path = pathlib.Path(source)
+    if path.is_file():
+        return from_json(path.read_text(encoding="utf-8"))
+    if ":" in source:
+        container = _load_container(source)
+        return container._build_graph_nodes()
+    raise SystemExit(
+        f"error: '{source}' is neither an existing file nor a 'module:attribute' target"
+    )
+
+
+def _parse_forbid_rule(raw: str) -> ForbiddenRule:
+    if ":" not in raw:
+        raise SystemExit(
+            f"error: --forbid rule must be 'source:target', got {raw!r} "
+            "(e.g. 'myapp.domain:myapp.infra')"
+        )
+    source, _, target = raw.partition(":")
+    source = source.strip()
+    target = target.strip()
+    if not source or not target:
+        raise SystemExit(f"error: --forbid rule cannot be empty: {raw!r}")
+    return ForbiddenRule(source=source, target=target)
+
+
 def _serialize_error(error: ValidationError) -> dict[str, Any]:
     return {
         "code": error.code,
@@ -67,13 +102,42 @@ def _serialize_error(error: ValidationError) -> dict[str, Any]:
     }
 
 
-def _check(spec: str, output_format: str = "text") -> int:
+def _check(
+    spec: str,
+    output_format: str = "text",
+    forbid: list[str] | None = None,
+    snapshot: str | None = None,
+    roots: list[str] | None = None,
+) -> int:
+    rules = [_parse_forbid_rule(raw) for raw in (forbid or [])]
     try:
         container = _load_container(spec)
     except ContainerValidationException as exc:
-        errors = exc.errors
+        errors = list(exc.errors)
     else:
-        errors = container.validate()
+        errors = container.validate(
+            roots=roots if roots else None,
+            forbidden_rules=rules,
+        )
+        if snapshot is not None:
+            snapshot_path = pathlib.Path(snapshot)
+            if not snapshot_path.is_file():
+                raise SystemExit(f"error: snapshot file not found: '{snapshot}'")
+            expected_nodes = from_json(snapshot_path.read_text(encoding="utf-8"))
+            actual_nodes = container._build_graph_nodes()
+            diff = diff_graphs(expected_nodes, actual_nodes)
+            if not diff.is_empty:
+                errors.append(
+                    ValidationError(
+                        service=spec,
+                        name=None,
+                        message=(
+                            f"Dependency graph drifted from snapshot '{snapshot}':\n"
+                            f"{diff.to_text()}"
+                        ),
+                        code="snapshot_drift",
+                    )
+                )
 
     if output_format == "json":
         payload = {
@@ -93,12 +157,47 @@ def _check(spec: str, output_format: str = "text") -> int:
     return 1
 
 
+def _graph(spec: str, output_format: str = "text") -> int:
+    container = _load_container(spec)
+    print(container.graph(output_format))
+    return 0
+
+
+def _explain(spec: str, service: str, name: str | None = None) -> int:
+    container = _load_container(spec)
+    try:
+        print(container.explain(service, name=name))
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _diff(
+    old_source: str,
+    new_source: str,
+    output_format: str = "text",
+    fail_on_diff: bool = False,
+) -> int:
+    old_nodes = _load_graph_nodes(old_source)
+    new_nodes = _load_graph_nodes(new_source)
+    diff = diff_graphs(old_nodes, new_nodes)
+    if output_format == "json":
+        print(json.dumps(diff.to_dict(), indent=2))
+    else:
+        print(diff.to_text())
+    return 1 if (fail_on_diff and not diff.is_empty) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="injex",
-        description="Validate an Injex container's dependency graph.",
+        description=(
+            "Validate, inspect, and diff an Injex container's dependency graph."
+        ),
     )
     subcommands = parser.add_subparsers(dest="command", required=True)
+
     check = subcommands.add_parser(
         "check",
         help="Validate a container without constructing services (for CI).",
@@ -114,8 +213,99 @@ def main(argv: list[str] | None = None) -> int:
         default="text",
         help="Output format (default: text).",
     )
+    check.add_argument(
+        "--forbid",
+        action="append",
+        default=[],
+        metavar="SRC:DST",
+        help="Forbid transitive dependencies from SRC to DST (repeatable).",
+    )
+    check.add_argument(
+        "--snapshot",
+        default=None,
+        metavar="FILE",
+        help="Fail if the dependency graph differs from a saved JSON snapshot.",
+    )
+    check.add_argument(
+        "--root",
+        action="append",
+        default=[],
+        metavar="SERVICE",
+        help="Report registered services unreachable from the given root(s).",
+    )
+
+    graph = subcommands.add_parser(
+        "graph",
+        help="Render the dependency graph as text, Mermaid, DOT, or JSON.",
+    )
+    graph.add_argument(
+        "target",
+        help="Container to render, as 'module:attribute'.",
+    )
+    graph.add_argument(
+        "--format",
+        choices=("text", "mermaid", "dot", "json"),
+        default="text",
+        help="Output format (default: text).",
+    )
+
+    explain = subcommands.add_parser(
+        "explain",
+        help="Print the resolution tree for a single service.",
+    )
+    explain.add_argument(
+        "target",
+        help="Container to inspect, as 'module:attribute'.",
+    )
+    explain.add_argument(
+        "service",
+        help="Registered service name to explain (e.g. 'OrderService').",
+    )
+    explain.add_argument(
+        "--name",
+        default=None,
+        help="Optional Named(...) qualifier.",
+    )
+
+    diff = subcommands.add_parser(
+        "diff",
+        help="Compare two dependency graphs (JSON snapshot file or module:attr).",
+    )
+    diff.add_argument("old", help="Baseline JSON snapshot path or 'module:attribute'.")
+    diff.add_argument("new", help="Target JSON snapshot path or 'module:attribute'.")
+    diff.add_argument(
+        "--format",
+        choices=("text", "json"),
+        default="text",
+        help="Output format (default: text).",
+    )
+    diff.add_argument(
+        "--fail-on-diff",
+        action="store_true",
+        help="Exit non-zero when any graph difference is detected.",
+    )
+
     args = parser.parse_args(argv)
-    return _check(args.target, output_format=args.format)
+    if args.command == "check":
+        return _check(
+            args.target,
+            output_format=args.format,
+            forbid=args.forbid,
+            snapshot=args.snapshot,
+            roots=args.root,
+        )
+    if args.command == "graph":
+        return _graph(args.target, output_format=args.format)
+    if args.command == "explain":
+        return _explain(args.target, args.service, name=args.name)
+    if args.command == "diff":
+        return _diff(
+            args.old,
+            args.new,
+            output_format=args.format,
+            fail_on_diff=args.fail_on_diff,
+        )
+    return 2  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
