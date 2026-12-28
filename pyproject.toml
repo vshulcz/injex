@@ -119,7 +119,8 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--cov=injex --cov-report=term-missing"
+# Prevent the pytest11 entry point from importing injex before pytest-cov starts.
+addopts = "-p no:injex --cov=injex --cov-report=term-missing"
 
 [tool.coverage.run]
 source = ["injex"]
