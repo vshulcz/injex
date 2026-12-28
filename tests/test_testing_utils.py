@@ -126,6 +126,8 @@ def test_pytest_plugin_fixtures_and_marker_end_to_end(tmp_path: object) -> None:
         [
             str(test_file),
             "-p",
+            "no:injex",
+            "-p",
             "injex.ext.pytest",
             "-q",
             "--no-cov",
