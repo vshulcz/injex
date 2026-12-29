@@ -101,3 +101,81 @@ def test_check_handles_builder_runtime_error():
     message = str(excinfo.value)
     assert "failed to build container" in message
     assert "missing DATABASE_URL" in message
+
+
+def test_check_routes_valid_app_exits_zero(capsys):
+    assert (
+        main(
+            [
+                "check",
+                "tests._cli_app:container",
+                "--routes",
+                "tests._cli_app:valid_app",
+            ]
+        )
+        == 0
+    )
+    assert "valid" in capsys.readouterr().out
+
+
+def test_check_routes_broken_app_exits_nonzero(capsys):
+    assert (
+        main(
+            [
+                "check",
+                "tests._cli_app:container",
+                "--routes",
+                "tests._cli_app:broken_app",
+            ]
+        )
+        == 1
+    )
+    err = capsys.readouterr().err
+    assert "POST /broken" in err
+    assert "Missing" in err
+
+
+def test_check_routes_json_broken_app(capsys):
+    assert (
+        main(
+            [
+                "check",
+                "tests._cli_app:container",
+                "--routes",
+                "tests._cli_app:broken_app",
+                "--format",
+                "json",
+            ]
+        )
+        == 1
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert len(payload["errors"]) == 1
+    error = payload["errors"][0]
+    assert error["code"] == "missing_dependency"
+    assert "/broken" in error["service"]
+    assert "Missing" in error["message"]
+
+
+def test_check_routes_accepts_factory_and_repeatable(capsys):
+    assert (
+        main(
+            [
+                "check",
+                "tests._cli_app:container",
+                "--routes",
+                "tests._cli_app:make_valid_app",
+                "--routes",
+                "tests._cli_app:ok_endpoint",
+            ]
+        )
+        == 0
+    )
+    assert "valid" in capsys.readouterr().out
+
+
+def test_check_routes_bad_spec():
+    with pytest.raises(SystemExit) as excinfo:
+        main(["check", "tests._cli_app:container", "--routes", "no_colon"])
+    assert "module:attribute" in str(excinfo.value)

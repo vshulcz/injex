@@ -1,0 +1,7 @@
+- id: injex-check
+  name: Validate Injex dependency graph
+  description: Run `injex check` against your container and routes without instantiating services.
+  entry: injex check
+  language: python
+  pass_filenames: false
+  always_run: true
