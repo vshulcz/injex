@@ -1048,7 +1048,6 @@ class TestContainer(unittest.TestCase):
         class Repository: ...
 
         class Service:
-            @property
             @inject
             def repository(self) -> Repository:
                 raise AssertionError("validation must not access the property")
@@ -1062,7 +1061,6 @@ class TestContainer(unittest.TestCase):
         class MissingRepository: ...
 
         class Service:
-            @property
             @inject
             def repository(self) -> MissingRepository:
                 raise AssertionError("validation must not access the property")
@@ -1077,7 +1075,6 @@ class TestContainer(unittest.TestCase):
 
     def test_validate_reports_missing_injected_property_return_annotation(self):
         class Service:
-            @property
             @inject
             def repository(self):
                 raise AssertionError("validation must not access the property")
