@@ -7,6 +7,39 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- `Injected[T]` type alias for decorator-free injection in FastAPI (`setup_injex`
+  rewrites existing and future routes, including mounted routers, and validates
+  the container on lifespan startup by default), Typer/Click (`@wire`), and task
+  runners (`@inject` / `@ainject`).
+- `Module(name=...)` + `Container.include(*registrars)` for modular composition,
+  `Container(strict=True)` + `DuplicateRegistrationException`, `provides=[...]`
+  multi-interface sharing of a single instance, and automatic collection injection
+  for `list[T]` / `Sequence[T]`.
+- CI graph contract and architecture linting: `container.graph("json")`,
+  `Graph.from_json()`, `diff_graphs()`, `container.explain()`,
+  `container.forbid_dependency()`, `container.validate(roots=...)`, and CLI
+  subcommands `injex graph`, `injex explain`, `injex diff`, and
+  `injex check --forbid/--snapshot/--root`.
+- External-I/O test isolation: `Container.mark_external()` / `Module.mark_external()`,
+  `injex.testing.isolated()`, `UnmockedDependencyException`, and auto-registered
+  pytest plugin `injex.ext.pytest` (`injex_scope`, `injex_isolated`,
+  `@pytest.mark.injex_override`).
+- Opt-in resolution tracing and startup profiling via `with container.trace() as report:`
+  (`injex.trace.TraceEvent`, `TraceReport` with `slowest()`, `summary()`, and
+  `to_dict()`) with zero fast-path overhead when inactive.
+
+### Changed
+
+- `Scope` now supports both `with` and `async with` + `aresolve()`, with
+  `container.scope()` as a short alias for `create_scope()` (`ascope()` preserved).
+- `container.override(Interface, instance)` accepts instances positionally.
+- `add_singleton`, `add_scoped`, and `add_transient` accept `factory=`,
+  `instance=` (on `add_singleton`), and callable factories directly.
+- `ContainerValidationException` renders `Path:` and `Hint:` lines for clearer
+  startup and CI diagnostics.
+
 ## [1.10.0] - 2026-12-28
 
 ### Added

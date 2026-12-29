@@ -101,7 +101,34 @@ The check now passes without creating either object.
 - Missing factory parameter annotations.
 - Missing registrations for required dependencies.
 - Cyclic dependencies.
+- Captive dependencies (singletons depending on scoped services or request context).
+- Forbidden cross-layer dependencies registered with `forbid_dependency(source, target)`.
+- Unused registrations when `roots=[...]` is provided.
 - Dependencies declared through `@inject` property methods.
 
 Validation does not call constructors or factories. Runtime errors inside service
 constructors still happen when the service is resolved.
+
+## Architecture rules, snapshots, and CLI
+
+Enforce layer boundaries and detect dead registrations or graph drift in CI:
+
+```python
+container.forbid_dependency("myapp.domain", "myapp.infra")
+container.assert_valid(roots=[CheckoutController])
+
+print(container.explain(CheckoutService))
+snapshot = container.graph("json")
+```
+
+Run the same checks from the CLI:
+
+```bash
+injex check myapp.bootstrap:container \
+  --forbid myapp.domain:myapp.infra \
+  --snapshot graph.snapshot.json \
+  --root myapp.api:CheckoutController
+injex graph myapp.bootstrap:container --format json > graph.snapshot.json
+injex explain myapp.bootstrap:container myapp.orders:CheckoutService
+injex diff main.graph.json pr.graph.json
+```

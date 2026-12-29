@@ -21,9 +21,12 @@ Pick another tool when you need one of these:
   `@service` / `@inject_from_container` directly on application classes.
 
 Things Injex *does* handle well: zero imports of `injex` in domain classes,
-CI graph validation (`python -m injex check --format json`) including captive
-dependency detection without constructing services, sync/async generator
-resources with exception-aware teardown, and isolated `override()` in tests.
+decorator-free FastAPI injection (`Injected[T]` with startup validation),
+automatic `list[T]` / `Sequence[T]` multi-binding collections, CI graph contracts
+(`injex check --forbid ... --snapshot ...`, `injex diff`, `injex explain`),
+`isolated()` / `mark_external()` + built-in pytest plugin to block unmocked
+external I/O in tests, opt-in `container.trace()` profiling with zero disabled
+overhead, and sync/async generator resources with exception-aware teardown.
 
 ## Dependency Injector
 

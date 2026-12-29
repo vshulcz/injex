@@ -76,48 +76,75 @@ complete runnable
 
 ## What makes it different
 
-Most small DI containers stop at "resolve a graph." Injex can **check the whole
-graph without constructing anything**, catching missing registrations, missing
-annotations, cycles, and captive dependencies (such as a singleton holding a scoped
-session or request context) at startup or in CI rather than on the first request or
-background job.
+Most small DI containers stop at "resolve a graph." Injex turns the wiring into a
+verifiable contract:
+
+- **Static graph checks in CI** — catches missing registrations, missing
+  annotations, cycles, captive scoped dependencies, dead code (`roots=...`), and
+  forbidden cross-layer imports (`forbid_dependency("app.domain", "app.infra")`)
+  without constructing a single client or pool.
+- **Pure domain classes + decorator-free FastAPI** — no `@injectable` on domain
+  types, no `@inject` on FastAPI routes: just `svc: Injected[OrderService]`.
+- **Safe tests by default** — mark external I/O with `mark_external(PaymentGateway)`
+  and use `isolated()` or the built-in pytest plugin (`injex_isolated` +
+  `@pytest.mark.injex_override({...})`) so an unmocked client fails loudly instead
+  of hitting the network.
+- **Graph diffs, `explain()`, and opt-in `trace()`** — snapshot the graph as JSON
+  (`injex graph --format json`), diff PRs (`injex diff`), explain any service tree
+  (`container.explain(OrderService)`), and profile startup/request timings with
+  `with container.trace() as report:` (0% overhead when off).
 
 ```python
 errors = container.validate()       # list of problems, nothing constructed
-container.assert_valid()            # or raise with all of them at once
+container.assert_valid()            # or raise with Path + Hint
 ```
 
-That makes it safe to run as a startup guard even when real constructors open
-sockets or files. Errors name the full path to the break and suggest a near
-match:
-
-```
-Repo: Dependency 'session' is not registered: Session.
-Resolution path: Handler -> UseCase -> Repo -> session. Did you mean Sesion?
-```
-
-Run the same check in CI, no test harness needed:
+Run the same checks in CI, no test harness needed:
 
 ```bash
-python -m injex check myapp.bootstrap:container   # exits non-zero on any error
+injex check myapp.bootstrap:container \
+  --forbid myapp.domain:myapp.infra \
+  --snapshot graph.snapshot.json \
+  --root myapp.api:CheckoutController
+injex explain myapp.bootstrap:container myapp.orders:CheckoutService
+injex diff main.graph.json pr.graph.json
 ```
 
-And print the wiring to read or diff it (`text`, `mermaid`, or `dot`, zero deps):
+And print the wiring to read or diff it (`text`, `json`, `mermaid`, or `dot`, zero deps):
 
 ```python
 print(container.graph("mermaid"))
 ```
 
-## Lifetimes, overrides, scopes
+## Modules, lifetimes, collections, and overrides
 
 ```python
-container.add_singleton(ApiClient)     # one instance for the app lifetime
-container.add_transient(UseCase)       # a new instance per resolve
-container.add_scoped(RequestContext)   # one instance per scope (request/job)
+from injex import Container, Module
 
-# Swap a dependency inside a test, restored automatically on exit:
-with container.override(EmailSender, instance=fake_sender):
-    container.resolve(RegisterUser).execute("test@example.com")
+infra = Module("infra")
+infra.add_singleton(Settings, instance=Settings())
+infra.add_scoped(DbSession, factory=make_session)
+infra.add_singleton(EmailChannel, provides=[NotificationChannel], allow_multiple=True)
+infra.add_singleton(SlackChannel, provides=[NotificationChannel], allow_multiple=True)
+infra.mark_external(PaymentGateway)
+
+container = Container(strict=True).include(infra, app_module)
+
+# Any service taking `channels: list[NotificationChannel]` gets [EmailChannel, SlackChannel].
+# Swap a dependency inside a test (accepts an instance or class), restored on exit:
+with container.override(PaymentGateway, fake_gateway):
+    container.resolve(CheckoutService).checkout("book", 42)
+```
+
+With pytest (auto-registered via `pytest11`), define an `injex_container` fixture
+in `conftest.py` and use `injex_scope`, `injex_isolated`, and
+`@pytest.mark.injex_override`:
+
+```python
+@pytest.mark.injex_override({PaymentGateway: FakeGateway()})
+def test_checkout(injex_isolated):
+    svc = injex_isolated.resolve(CheckoutService)
+    assert svc.checkout("book", 42)
 ```
 
 See the [tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) for factories, named registrations,
@@ -136,16 +163,18 @@ def register_user(email: str, use_case: RegisterUser) -> int:
 container.call(register_user, email="ada@example.com")  # use_case is injected
 ```
 
-**FastAPI** — `injex.ext.fastapi` opens a scope per request and injects into routes
+**FastAPI** — `injex.ext.fastapi` opens a scope per request, validates the graph on
+lifespan startup, and injects `Injected[T]` parameters without route decorators
 (`pip install injex[fastapi]`):
 
 ```python
-from injex.ext.fastapi import Provide, setup_injex
+from injex import Injected
+from injex.ext.fastapi import setup_injex
 
 setup_injex(app, container)
 
 @app.post("/users")
-async def create(use_case: RegisterUser = Provide(RegisterUser)):
+async def create(use_case: Injected[RegisterUser]):
     return use_case.execute(...)
 ```
 
@@ -223,11 +252,21 @@ async def db_session(pool: Pool):  # scoped resource per request or job
     finally:
         await session.aclose()
 
-container.add_singleton_factory(Pool, open_pool)
-container.add_scoped_factory(Session, db_session)
+container.add_singleton(Pool, factory=open_pool)
+container.add_scoped(Session, factory=db_session)
 
-async with container.ascope() as scope:
+async with container.scope() as scope:
     session = await scope.aresolve(Session)
+```
+
+Profile startup or request resolution timings on demand (zero overhead when off):
+
+```python
+with container.trace() as report:
+    async with container.scope() as scope:
+        await scope.aresolve(CheckoutService)
+
+print(report.summary())
 ```
 
 Resources are finalized LIFO via the standard library's `AsyncExitStack` (still
@@ -316,19 +355,18 @@ with the modern full-featured ones — **dishka** and **Wireup** — see
 
 | Method | Use when |
 | --- | --- |
-| `add_singleton/transient/scoped(T, Impl)` | Register a class for the chosen lifetime. |
-| `add_*_factory(T, factory)` | Construction needs custom code; a generator factory becomes a resource with teardown. |
-| `add_instance(T, instance)` | You already have the object. |
-| `add_context(T)` | `T` is supplied per scope via `create_scope(context={T: value})` (e.g. the request). |
+| `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, or pre-built instance (with optional multi-interface `provides` and `allow_multiple=True`). |
+| `Module("name")` + `container.include(*mods)` | Split large graphs into reusable modules without shared runtime state. |
+| `add_context(T)` | `T` is supplied per scope via `scope(context={T: value})` (e.g. the request). |
 | `scan(module)` | Register every `@injectable` class in a module. |
-| `resolve(T)` / `resolve_all(T)` | Resolve one, or all unnamed implementations. |
+| `resolve(T)` / `resolve_all(T)` | Resolve one, or all unnamed implementations (also auto-injected for `list[T]` / `Sequence[T]`). |
 | `call(fn, **overrides)` | Invoke a function with its dependencies injected. |
-| `create_scope()` | Start a request/job lifetime (`with` finalizes scoped resources). |
-| `override(T, ...)` | Temporarily replace a dependency in tests. |
-| `validate()` / `assert_valid()` | Check wiring before startup (also `python -m injex check module:container` for CI). |
-| `graph(fmt="text")` | Render the wiring as text, Mermaid, or DOT. |
-| `aresolve(T)` / `ascope()` / `acall(fn)` / `aclose()` | Async equivalents (await factories, async resources). |
-| `close()` | Finalize singleton resources at shutdown. |
+| `scope()` / `create_scope()` / `ascope()` | Start a request/job lifetime (`with` or `async with` finalizes scoped resources). |
+| `override(T, target)` / `isolated(container)` | Swap dependencies in tests and fail fast on unmocked `mark_external()` services. |
+| `validate()` / `assert_valid()` / `forbid_dependency()` | Check wiring and layer boundaries before startup (also `injex check`, `injex diff`, `injex explain`). |
+| `graph(fmt="text")` / `explain(T)` | Render the wiring as `text`, `json`, `mermaid`, or `dot`, or inspect one service tree. |
+| `trace()` | Opt-in resolution timing tree (`TraceReport`) with zero overhead when inactive. |
+| `aresolve(T)` / `acall(fn)` / `aclose()` / `close()` | Async equivalents and shutdown finalization for singleton resources. |
 
 ## Documentation
 
