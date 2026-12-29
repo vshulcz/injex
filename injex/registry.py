@@ -138,10 +138,17 @@ class Module:
         container = Container().include(db, register_billing)
     """
 
-    __slots__ = ("_steps",)
+    __slots__ = ("_steps", "name")
 
-    def __init__(self) -> None:
+    def __init__(self, name: str | None = None) -> None:
+        self.name = name
         self._steps: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
+    def __repr__(self) -> str:
+        count = len(self._steps)
+        if self.name is not None:
+            return f"Module({self.name!r}, {count} steps)"
+        return f"Module({count} steps)"
 
     def _record(self, method: str, *args: Any, **kwargs: Any) -> Module:
         self._steps.append((method, args, kwargs))
@@ -190,9 +197,11 @@ class Module:
     def add_singleton(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
+        instance: Any | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> Module:
@@ -201,6 +210,8 @@ class Module:
             interface,
             implementation,
             name=name,
+            factory=factory,
+            instance=instance,
             provides=provides,
             allow_multiple=allow_multiple,
         )
@@ -208,9 +219,10 @@ class Module:
     def add_transient(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> Module:
@@ -219,6 +231,7 @@ class Module:
             interface,
             implementation,
             name=name,
+            factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
         )
@@ -226,9 +239,10 @@ class Module:
     def add_scoped(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> Module:
@@ -237,6 +251,7 @@ class Module:
             interface,
             implementation,
             name=name,
+            factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
         )
@@ -324,6 +339,9 @@ class Module:
 
     def mark_external(self, *interfaces: type | str, name: str | None = None) -> Module:
         return self._record("mark_external", *interfaces, name=name)
+
+    def forbid_dependency(self, source: str, target: str) -> Module:
+        return self._record("forbid_dependency", source, target)
 
     def apply(self, container: Any) -> None:
         for method, args, kwargs in self._steps:

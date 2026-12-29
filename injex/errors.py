@@ -102,7 +102,18 @@ class ValidationError:
 class ContainerValidationException(DIException):
     def __init__(self, errors: list[ValidationError]):
         self.errors = errors
-        details = "\n".join(f"- {error}" for error in errors)
+        lines: list[str] = []
+        for error in errors:
+            lines.append(f"- {error}")
+            if error.path:
+                lines.append(f"  Path: {' -> '.join(error.path)}")
+            if error.code == "captive_dependency":
+                owner = _describe_service(error.service)
+                lines.append(
+                    f"  Hint: Register {owner} as scoped or transient, "
+                    "or pass per-scope data to its methods."
+                )
+        details = "\n".join(lines)
         super().__init__(
             f"Container validation failed with {len(errors)} error(s):\n{details}"
         )

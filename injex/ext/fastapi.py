@@ -125,14 +125,17 @@ def _patch_routes(routes: Iterable[Any]) -> None:
                 _patch_routes(router_routes)
 
 
-def setup_injex(app: FastAPI, container: Container) -> Container:
+def setup_injex(
+    app: FastAPI, container: Container, *, validate: bool = True
+) -> Container:
     """Attach ``container`` to ``app``, wire ``Injected[T]`` routes, and
     finalize resources on shutdown.
 
     Stores the container on ``app.state`` so per-request scopes can find it,
-    rewrites ``Injected[T]`` parameters on existing and future routes, and
-    wraps the router lifespan so singleton async and sync resources are closed
-    on shutdown even when the app defines its own ``lifespan``.
+    rewrites ``Injected[T]`` parameters on existing and future routes, validates
+    the container on lifespan startup (when ``validate=True``), and wraps the
+    router lifespan so singleton async and sync resources are closed on shutdown
+    even when the app defines its own ``lifespan``.
     """
     app.state.injex_container = container
 
@@ -162,6 +165,8 @@ def setup_injex(app: FastAPI, container: Container) -> Container:
 
     @asynccontextmanager
     async def _lifespan(app_instance: FastAPI) -> AsyncIterator[Any]:
+        if validate:
+            container.assert_valid()
         try:
             async with original_lifespan(app_instance) as state:
                 yield state
