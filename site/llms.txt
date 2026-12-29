@@ -25,7 +25,7 @@ Key facts:
   (also the `injex` console script); validates missing deps, cycles, captive
   dependencies, `forbid_dependency()` architecture rules, and JSON snapshots
 - Graph inspection & profiling: `container.graph(fmt="text"|"mermaid"|"dot"|"json")`,
-  `Graph.from_json()`, `diff_graphs()`, `container.explain(T)`, and opt-in
+  `injex.graph.from_json()`, `diff_graphs()`, `container.explain(T)`, and opt-in
   `with container.trace() as report:` (zero overhead when inactive)
 - Validation errors show the full resolution `Path:` and `Hint:` suggesting the
   nearest registered name

@@ -81,7 +81,7 @@ resolved without an override.
 - `forbid_dependency(source, target, *, reason=None)` registers an architecture
   boundary rule checked by `validate()` (also available on `Module`).
 - `graph(fmt="text" | "mermaid" | "dot" | "json")` renders or serializes the
-  dependency graph. `injex.graph.Graph.from_json()` and `diff_graphs(old, new)`
+  dependency graph. `injex.graph.from_json()` and `diff_graphs(old, new)`
   compare snapshots in CI.
 - `explain(interface, name=None)` returns a human-readable resolution plan.
 - `trace()` returns a context manager (`with container.trace() as report:`) that

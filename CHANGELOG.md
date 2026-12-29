@@ -18,7 +18,7 @@ and this project uses semantic versioning.
   multi-interface sharing of a single instance, and automatic collection injection
   for `list[T]` / `Sequence[T]`.
 - CI graph contract and architecture linting: `container.graph("json")`,
-  `Graph.from_json()`, `diff_graphs()`, `container.explain()`,
+  `injex.graph.from_json()`, `diff_graphs()`, `container.explain()`,
   `container.forbid_dependency()`, `container.validate(roots=...)`, and CLI
   subcommands `injex graph`, `injex explain`, `injex diff`, and
   `injex check --forbid/--snapshot/--root`.

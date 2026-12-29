@@ -39,7 +39,7 @@ use_case = container.resolve(RegisterUser)
   `injex.testing.isolated()`, and auto-registered pytest plugin (`injex.ext.pytest`).
 - Graph validation before startup (missing deps, cycles, captive dependencies,
   `forbid_dependency()` architecture rules, `roots=`).
-- CI graph contract: `graph("json")`, `Graph.from_json()`, `diff_graphs()`,
+- CI graph contract: `graph("json")`, `injex.graph.from_json()`, `diff_graphs()`,
   `explain()`, and CLI subcommands `injex check`, `graph`, `explain`, `diff`.
 - Opt-in lifecycle profiling via `with container.trace() as report:` (zero
   fast-path overhead when inactive).
