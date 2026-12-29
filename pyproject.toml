@@ -43,12 +43,12 @@ injex = "injex.cli:main"
 [project.entry-points.pytest11]
 injex = "injex.ext.pytest"
 
-[tool.uv]
+[dependency-groups]
 # fastapi/httpx are intentionally NOT here: the type-check and FastAPI jobs add
 # them per-job (they pull pydantic-core, which has no wheel for Python 3.14 yet).
 # The FastAPI tests skip when FastAPI is absent. click is pure-Python and safe on
 # every supported version, so it stays a normal dev dependency.
-dev-dependencies = [
+dev = [
     "click>=8.0",
     "mypy>=1.12.1",
     "pytest-cov>=6.0.0",

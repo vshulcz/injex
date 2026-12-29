@@ -5,62 +5,97 @@ This page lists the public API intended for application code.
 ## Container
 
 ```python
-from injex import Container
+from injex import Container, Module
 ```
+
+`Container(strict=False)` holds registrations and resolves dependencies. With
+`strict=True`, duplicate registrations for the same `(interface, name)` raise
+`DuplicateRegistrationException`.
 
 ### Registration
 
-- `add_singleton(interface, implementation=None, name=None)`
-- `add_transient(interface, implementation=None, name=None)`
-- `add_scoped(interface, implementation=None, name=None)`
-- `add_singleton_factory(interface, factory, name=None)`
-- `add_transient_factory(interface, factory, name=None)`
-- `add_scoped_factory(interface, factory, name=None)`
-- `add_instance(interface, instance, name=None)`
-- `register(interface, implementation=None, lifestyle="transient", name=None)` and
-  `register_factory(interface, factory, lifestyle="transient", name=None)` are the
-  general forms the `add_*` helpers wrap.
+- `add_singleton(interface, implementation=None, *, factory=None, instance=..., name=None, provides=None)`
+- `add_transient(interface, implementation=None, *, factory=None, name=None, provides=None)`
+- `add_scoped(interface, implementation=None, *, factory=None, name=None, provides=None)`
+- `add_singleton_factory(interface, factory, name=None, provides=None)`
+- `add_transient_factory(interface, factory, name=None, provides=None)`
+- `add_scoped_factory(interface, factory, name=None, provides=None)`
+- `add_instance(interface, instance, name=None, provides=None)`
+- `add_context(interface, name=None)` declares a per-scope value supplied via
+  `scope(context={interface: value})`.
+- `register(interface, implementation=None, lifestyle="transient", name=None, provides=None)`
+  and `register_factory(interface, factory, lifestyle="transient", name=None, provides=None)`
+  are the general forms the `add_*` helpers wrap.
+- `include(*registrars)` mounts one or more `Module(name=...)` instances or
+  `registrar(container)` callables into the container.
+- `mark_external(*interfaces)` tags external-I/O boundaries enforced by
+  `injex.testing.isolated()` and the pytest plugin.
 - `scan(*modules_or_iterables)` registers every `@injectable`-marked class found in
   the given modules (only classes defined there) or in an explicit iterable.
 
-If `implementation` is omitted, Injex uses `interface` as the concrete class. A
-generator factory (`def f(...): ...; yield x; cleanup()`, or `async def`) is
-treated as a resource with teardown.
+If `implementation` is omitted, Injex uses `interface` as the concrete class.
+`add_singleton`, `add_scoped`, and `add_transient` also accept callable
+factories directly (positionally or via `factory=`), and `add_singleton` accepts
+`instance=`. Passing `provides=[InterfaceA, InterfaceB]` binds multiple
+interfaces to the same underlying registration. A generator factory
+(`def f(...): ...; yield x; cleanup()`, or `async def`) is treated as a resource
+with teardown.
 
 ### Resolving
 
 - `resolve(interface, name=None)` returns one service instance.
-- `resolve_all(interface, name=None)` returns all matching registrations.
+- `resolve_all(interface, name=None)` returns all matching registrations
+  (constructors can also annotate `list[T]` or `Sequence[T]` for automatic
+  collection injection).
 - `call(func, **overrides)` calls `func`, injecting its annotated parameters;
   values in `overrides` are passed as-is (a request, parsed args, a message).
   `acall(...)` is the async counterpart.
-- `create_scope()` creates a scope for scoped services. Usable as a context
-  manager (`with container.create_scope() as scope:`).
+- `scope(context=None)` (alias `create_scope(context=None)`) creates a unified
+  `Scope` usable with both `with` and `async with`.
 
 To inject a named registration into a constructor, annotate the parameter:
 `Annotated[T, Named("primary")]` (import `Named` from `injex`).
 
-### Overrides
+### Overrides and test isolation
 
 ```python
-with container.override(PaymentGateway, instance=fake_gateway):
+with container.override(PaymentGateway, fake_gateway):
     checkout = container.resolve(Checkout)
 ```
 
-`override()` accepts one of `implementation`, `factory`, or `instance` and
-restores the original registration when the context exits.
+`override()` accepts an instance, class, or callable positionally — or one of
+`implementation=`, `factory=`, `instance=` — and restores the original
+registration when the context exits.
 
-### Validation
+For strict test isolation, `injex.testing.isolated(container, overrides={...})`
+raises `UnmockedDependencyException` if any `mark_external()` service is
+resolved without an override.
 
-- `validate()` returns a list of `ValidationError` objects.
-- `assert_valid()` raises `ContainerValidationException` if validation fails.
+### Validation, graph inspection, and tracing
+
+- `validate(roots=None)` returns a list of `ValidationError` objects (checks
+  missing registrations, missing annotations, cycles, captive dependencies, and
+  `forbid_dependency()` rules without constructing services).
+- `assert_valid(roots=None)` raises `ContainerValidationException` (with `Path:`
+  and `Hint:` lines) if validation fails.
+- `forbid_dependency(source, target, *, reason=None)` registers an architecture
+  boundary rule checked by `validate()` (also available on `Module`).
+- `graph(fmt="text" | "mermaid" | "dot" | "json")` renders or serializes the
+  dependency graph. `injex.graph.Graph.from_json()` and `diff_graphs(old, new)`
+  compare snapshots in CI.
+- `explain(interface, name=None)` returns a human-readable resolution plan.
+- `trace()` returns a context manager (`with container.trace() as report:`) that
+  records `TraceEvent` timings into a `TraceReport` (`slowest()`, `summary()`,
+  `to_dict()`) with zero fast-path overhead when inactive.
 
 ## Scope
 
-`Scope` has the same resolving methods as the root container:
+`Scope` is unified across sync and async code and has the same resolving methods
+as the root container:
 
 - `resolve(interface, name=None)`
 - `resolve_all(interface, name=None)`
+- `await aresolve(interface, name=None)`
 
 Use a scope for request, message, job, or command lifetimes. A scope is meant to
 be owned by one request/task — create one per request rather than sharing a
@@ -68,20 +103,22 @@ single scope across threads. The container itself is thread-safe to resolve from
 singletons are built once even under concurrent first resolves.
 
 A generator factory is a resource: scoped/transient resources are finalized when
-their scope exits (`with container.create_scope() as scope:`); singleton resources
-when `container.close()` is called (the container is also a context manager).
-Async resources work the same way through `ascope()` / `await container.aclose()`.
+their scope exits (`with container.scope() as scope:` or
+`async with container.scope() as scope:`); singleton resources when
+`container.close()` / `await container.aclose()` is called (the container is
+also a context manager).
 
 ## Async
 
 Async factories (`async def`) and async-generator resources are registered with
-the same `add_*_factory` methods and resolved through the async API.
+`add_singleton` / `add_scoped` / `add_transient` (or `add_*_factory`) and
+resolved through the async API.
 
 - `await container.aresolve(interface, name=None)` resolves one service, awaiting
   any async factory in the graph.
-- `async with container.ascope() as scope:` opens an `AsyncScope`. Scoped and
-  transient async resources resolved via `await scope.aresolve(...)` are finalized
-  (LIFO) when the block exits.
+- `async with container.scope() as scope:` (or `container.ascope()`) opens a
+  scope whose scoped and transient async resources resolved via
+  `await scope.aresolve(...)` are finalized (LIFO) when the block exits.
 - `await container.aclose()` finalizes singleton async resources at shutdown.
 
 The synchronous `resolve()` raises `AsyncResolutionRequiredException` if the graph
@@ -91,6 +128,8 @@ needs async work. See [async resolution](./async.md) for the full guide.
 
 Importable from `injex`:
 
+- `Injected[T]` — type alias for decorator-free parameter injection in FastAPI,
+  Typer/Click (`@wire`), and task runners (`@inject` / `@ainject`).
 - `@inject` — mark a method for property injection; its return type is resolved
   and set as an attribute.
 - `@injectable(lifestyle="transient", name=None, provides=None)` — mark a class for
@@ -100,9 +139,20 @@ Importable from `injex`:
 
 ## Integrations
 
-- `injex.ext.fastapi`: `setup_injex(app, container)` and `Provide(T)` — see
+- `injex.ext.fastapi`: `setup_injex(app, container, validate=True)` and
+  `Injected[T]` / `Provide(T)` — see
   [FastAPI](./fastapi-depends.md#optional-integration). Install `injex[fastapi]`.
-- `injex.ext.cli`: `Inject()` and `wire(container)` for Typer/Click commands.
+- `injex.ext.cli`: `Injected[T]` / `Inject()` and `wire(container)` for
+  Typer/Click commands.
+- `injex.ext.tasks`: `inject(container)` and `ainject(container)` for Celery,
+  arq, taskiq, RQ, dramatiq, aiogram, and FastStream handlers.
+- `injex.ext.pytest`: auto-registered pytest plugin providing `injex_scope`,
+  `injex_isolated`, and `@pytest.mark.injex_override(...)`.
+- Web middleware adapters: `injex.ext.django`, `injex.ext.starlette`,
+  `injex.ext.litestar`, `injex.ext.flask`, `injex.ext.aiohttp`,
+  `injex.ext.quart`, and `injex.ext.sanic`.
+- CLI tool: `python -m injex` / `injex` with `check`, `graph`, `explain`, and
+  `diff` subcommands (see [validation](./validation.md)).
 
 ## Exceptions
 
@@ -113,6 +163,11 @@ Importable from `injex`:
 - `ContainerValidationException`
 - `AsyncResolutionRequiredException`
 - `PropertyInjectionException`
+- `ContextValueMissingException`
+- `DuplicateRegistrationException`
+- `UnmockedDependencyException`
+
+### ServiceNotRegisteredException
 
 `resolve(UserService)` raises `ServiceNotRegisteredException` when the requested
 service or one of its required constructor dependencies has no registration.
