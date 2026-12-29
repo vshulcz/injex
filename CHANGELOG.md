@@ -7,6 +7,8 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-29
+
 ### Added
 
 - `Injected[T]` type alias for decorator-free injection in FastAPI (`setup_injex`
