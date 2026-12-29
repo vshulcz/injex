@@ -10,6 +10,7 @@ against the container without instantiating any services.
 from __future__ import annotations
 
 import inspect
+import operator
 from collections.abc import Callable, Iterable, Mapping
 from typing import Annotated, Any, get_args, get_origin
 
@@ -66,7 +67,7 @@ def _extract_provide_marker(value: Any) -> tuple[Any, str | None] | None:
 def _wrap_named(inner: Any, name: str | None) -> Any:
     if name is None:
         return inner
-    return Annotated.__class_getitem__((inner, Named(name)))  # type: ignore[attr-defined]
+    return operator.getitem(Annotated, (inner, Named(name)))
 
 
 def _collect_from_routes(

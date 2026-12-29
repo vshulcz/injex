@@ -20,6 +20,7 @@ Install with ``pip install injex[fastapi]``.
 
 import functools
 import inspect
+import operator
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, TypeVar, cast
@@ -50,8 +51,8 @@ def _rewrite_injected_endpoint(endpoint: Callable[..., Any]) -> Callable[..., An
         is_injected, inner_type, name = _extract_injected(hint)
         if is_injected:
             changed = True
-            dep_annotation = Annotated.__class_getitem__(  # type: ignore[attr-defined]
-                (inner_type, Provide(inner_type, name))
+            dep_annotation = operator.getitem(
+                Annotated, (inner_type, Provide(inner_type, name))
             )
             new_params.append(
                 param.replace(

@@ -39,7 +39,7 @@ class FakeDepends:
         self.dependency = dependency
 
 
-def _fake_provide(service: type[Any], name: str | None = None) -> FakeDepends:
+def _fake_provide(service: type[Any], name: str | None = None) -> Any:
     def _dep() -> Any:
         return None
 
