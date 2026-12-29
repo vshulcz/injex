@@ -25,7 +25,7 @@ async def load_settings() -> Settings:
 
 
 container = Container()
-container.add_singleton_factory(Settings, load_settings)
+container.add_singleton(Settings, load_settings)
 
 
 async def main() -> None:
@@ -62,24 +62,25 @@ async def db_session(pool: Pool) -> AsyncIterator[Session]:
         await session.close()
 
 
-container.add_scoped_factory(Session, db_session)
+container.add_scoped(Session, db_session)
 ```
 
 When the resource is finalized depends on its lifetime:
 
-- **scoped / transient** — finalized when its `AsyncScope` exits;
+- **scoped / transient** — finalized when its `Scope` exits;
 - **singleton** — finalized by `await container.aclose()` at shutdown.
 
 Finalization is LIFO, like nested `async with` blocks.
 
 ## Scopes
 
-Open a scope with `async with`. Resources resolved inside are closed when the
-block exits:
+`Scope` is unified: open it with `with` in synchronous code or `async with` in
+async code (`container.ascope()` is kept as an explicit alias). Resources
+resolved inside are closed when the block exits:
 
 ```python
 async def handle_request() -> None:
-    async with container.ascope() as scope:
+    async with container.scope() as scope:
         service = await scope.aresolve(RegisterUser)
         await service.execute("ada@example.com")
     # scoped/transient resources opened above are finalized here

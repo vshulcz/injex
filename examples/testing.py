@@ -1,6 +1,7 @@
 from typing import Protocol
 
 from injex import Container
+from injex.testing import isolated
 
 
 class PaymentGateway(Protocol):
@@ -31,11 +32,12 @@ class Checkout:
 
 container = Container()
 container.add_singleton(PaymentGateway, StripeGateway)
+container.mark_external(PaymentGateway)
 container.add_transient(Checkout)
 
 fake_payments = FakePaymentGateway()
 
-with container.override(PaymentGateway, instance=fake_payments):
+with isolated(container, overrides={PaymentGateway: fake_payments}):
     checkout = container.resolve(Checkout)
     payment_id = checkout.pay(1999)
 

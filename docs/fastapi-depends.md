@@ -82,18 +82,21 @@ def register_user(
 If you'd rather not write the lifespan/scope glue yourself, the optional
 `injex.ext.fastapi` integration (install with `pip install injex[fastapi]`) does
 it for you: one Injex scope per request, resources finalized when the request
-ends, and a `Provide` dependency.
+ends, startup graph validation (`validate=True` by default), and `Injected[T]`
+route annotations (including mounted `APIRouter`s).
 
 ```python
-from injex.ext.fastapi import Provide, setup_injex
+from injex import Injected
+from injex.ext.fastapi import setup_injex
 
-setup_injex(app, container)  # per-request scope + shutdown finalization
+setup_injex(app, container)  # per-request scope + startup validation + shutdown teardown
 
 @app.post("/register")
-def register_user(email: str, use_case: RegisterUser = Provide(RegisterUser)) -> int:
+def register_user(email: str, use_case: Injected[RegisterUser]) -> int:
     return use_case.execute(email)
 ```
 
-It's a thin adapter over `ascope()`; the container stays framework-agnostic, so
-the same wiring still serves workers, CLIs, and tests. Full example:
+`Provide(RegisterUser)` is also supported if you prefer explicit defaults over
+`Injected[T]`. Either way, the container stays framework-agnostic, so the same
+wiring still serves workers, CLIs, and tests. Full example:
 [`examples/fastapi_ext.py`](../examples/fastapi_ext.py).

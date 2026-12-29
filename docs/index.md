@@ -6,18 +6,27 @@ framework-sized dependency injection container.
 ## What Injex does
 
 - **Constructor injection** from plain type hints, with singleton / transient /
-  scoped lifetimes, factories, named registrations, optional dependencies, and
-  property injection — see the [tutorial](./tutorial.md).
-- **Validation** of the whole graph before anything is constructed
-  ([validation](./validation.md)).
-- **Resources with teardown**, sync and async, finalized when their scope exits or
-  on `close()` / `aclose()` ([async](./async.md)).
-- **Function injection** — `call()` / `acall()` inject into any function
-  ([tutorial](./tutorial.md#calling-functions)).
-- **Auto-registration** — `@injectable` + `scan()`
+  scoped lifetimes, `Module(name=...)` composition, `provides=[...]`, automatic
+  `list[T]` / `Sequence[T]` collection injection, named registrations, optional
+  dependencies, and property injection — see the [tutorial](./tutorial.md).
+- **Graph validation & CI contract** — check missing registrations, cycles,
+  captive dependencies, and architecture rules (`forbid_dependency()`) before
+  startup; export JSON snapshots, diff graphs, and explain chains via CLI
+  (`injex check`, `graph`, `explain`, `diff`) ([validation](./validation.md)).
+- **Resources with teardown**, sync and async, finalized when their unified
+  `scope()` exits or on `close()` / `aclose()` ([async](./async.md)).
+- **Test isolation** — `override(Interface, fake)`, `mark_external()` +
+  `injex.testing.isolated()`, and auto-registered pytest fixtures
+  (`injex.ext.pytest`) ([recipes](./recipes.md#test-override-boundary)).
+- **Opt-in profiling** — `with container.trace() as report:` captures
+  per-resolution timings with zero overhead when inactive.
+- **Function injection & auto-registration** — `call()` / `acall()`
+  ([tutorial](./tutorial.md#calling-functions)) and `@injectable` + `scan()`
   ([tutorial](./tutorial.md#auto-registration)).
-- **Integrations** — [FastAPI](./fastapi-depends.md#optional-integration)
-  (`injex.ext.fastapi`) and Typer/Click (`injex.ext.cli`).
+- **Integrations** — `Injected[T]` and per-request scopes for
+  [FastAPI](./fastapi-depends.md#optional-integration) (`injex.ext.fastapi`),
+  Django, Starlette, Litestar, Flask, aiohttp, Quart, Sanic, Typer/Click
+  (`injex.ext.cli`), and task runners (`injex.ext.tasks`).
 - **Zero runtime dependencies**, typed (PEP 561), Python 3.10–3.14.
 
 ## Guides

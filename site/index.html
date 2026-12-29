@@ -45,7 +45,7 @@
         "codeRepository": "https://github.com/vshulcz/injex",
         "programmingLanguage": "Python",
         "runtimePlatform": "Python 3.10, Python 3.11, Python 3.12, Python 3.13, Python 3.14",
-        "softwareVersion": "1.5.1",
+        "softwareVersion": "1.10.0",
         "applicationCategory": "DeveloperApplication",
         "description": "Tiny typed dependency injection for Python apps: explicit wiring, graph validation, zero runtime dependencies, and fast repeated resolves.",
         "keywords": "python dependency injection, python di container, FastAPI service wiring, Typer dependency injection, clean architecture Python, dependency injection benchmark",
@@ -261,40 +261,49 @@ service = container.resolve(Service)</code></pre>
       <section id="features" class="cards section" aria-label="Capabilities">
         <article>
           <span class="card-icon">★</span>
-          <h3>Validate before startup</h3>
-          <p>Check the whole graph — missing deps, missing annotations, cycles —
-            without constructing anything.</p>
+          <h3>CI graph contract &amp; architecture rules</h3>
+          <p>Check missing deps, cycles, captive dependencies, and
+            <code>forbid_dependency()</code> rules before startup; diff JSON
+            graph snapshots and run <code>injex check / graph / explain / diff</code>.</p>
         </article>
         <article>
           <span class="card-icon">★</span>
-          <h3>Lifetimes &amp; resources</h3>
-          <p>Singleton, transient, scoped — plus generator factories with teardown,
-            finalized when a scope exits or on <code>close()</code>.</p>
+          <h3>Modules, collections &amp; resources</h3>
+          <p>Compose graphs with <code>Module(name=...)</code>, share one
+            instance via <code>provides=[...]</code>, inject
+            <code>list[T]</code> / <code>Sequence[T]</code> automatically, and
+            finalize sync/async resources on scope exit.</p>
         </article>
         <article>
           <span class="card-icon">★</span>
-          <h3>Async, first-class</h3>
-          <p><code>aresolve()</code> / <code>ascope()</code> await async factories
-            and manage async-resource lifecycles; a fully-sync graph awaited this
-            way resolves at the sync fast-path speed.</p>
+          <h3>Unified sync &amp; async scopes</h3>
+          <p>Use <code>with container.scope()</code> or
+            <code>async with container.scope()</code> with
+            <code>aresolve()</code>; sync subgraphs keep compiled fast-path
+            speed, and <code>container.trace()</code> profiles startup on demand.</p>
         </article>
         <article>
           <span class="card-icon">★</span>
-          <h3>Inject into functions</h3>
-          <p><code>call()</code> wires any handler or command; pass the request or
-            args, the services are injected.</p>
+          <h3>Isolated tests &amp; pytest plugin</h3>
+          <p>Tag I/O boundaries with <code>mark_external()</code> so
+            <code>isolated()</code> and auto-registered pytest fixtures
+            (<code>injex_isolated</code>, <code>injex_override</code>) block
+            unmocked external calls.</p>
         </article>
         <article>
           <span class="card-icon">★</span>
-          <h3>FastAPI &amp; CLI</h3>
-          <p><code>injex.ext.fastapi</code> injects into routes with a per-request
-            scope; <code>injex.ext.cli</code> wires Typer/Click commands.</p>
+          <h3>FastAPI, CLI &amp; tasks via Injected[T]</h3>
+          <p>Use <code>Injected[T]</code> without route decorators in FastAPI
+            (<code>setup_injex</code> validates on startup), Typer/Click
+            (<code>@wire</code>), and task runners (<code>@inject</code> /
+            <code>@ainject</code>).</p>
         </article>
         <article>
           <span class="card-icon">★</span>
-          <h3>Auto-registration</h3>
-          <p>Mark classes with <code>@injectable</code> and register a whole module
-            with <code>container.scan()</code> — still explicit.</p>
+          <h3>Function injection &amp; scan</h3>
+          <p><code>call()</code> / <code>acall()</code> wire any callable, and
+            <code>@injectable</code> + <code>container.scan()</code> register a
+            module without hiding the graph.</p>
         </article>
       </section>
 

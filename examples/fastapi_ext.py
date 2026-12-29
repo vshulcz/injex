@@ -5,8 +5,8 @@ Run: pip install injex[fastapi] uvicorn; uvicorn examples.fastapi_ext:app
 
 from fastapi import FastAPI
 
-from injex import Container
-from injex.ext.fastapi import Provide, setup_injex
+from injex import Container, Injected
+from injex.ext.fastapi import setup_injex
 
 
 class Settings:
@@ -35,5 +35,5 @@ setup_injex(app, build_container())
 
 
 @app.get("/greet/{name}")
-def greet(name: str, greeter: Greeter = Provide(Greeter)) -> dict[str, str]:
+def greet(name: str, greeter: Injected[Greeter]) -> dict[str, str]:
     return {"message": greeter.greet(name)}

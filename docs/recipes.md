@@ -27,7 +27,8 @@ def build_container() -> Container:
 
 ```python
 # api.py
-from injex.ext.fastapi import Provide, setup_injex
+from injex import Injected
+from injex.ext.fastapi import setup_injex
 
 from bootstrap import build_container
 
@@ -36,7 +37,7 @@ setup_injex(app, build_container())
 
 
 @app.post("/users")
-async def create(use_case: RegisterUser = Provide(RegisterUser)):
+async def create(use_case: Injected[RegisterUser]):
     return use_case.execute(...)
 ```
 
@@ -48,20 +49,21 @@ container = build_container()
 
 
 def handle_job(payload) -> None:
-    with container.create_scope() as scope:  # one scope per job
+    with container.scope() as scope:  # one scope per job
         scope.resolve(RegisterUser).execute(payload)
 ```
 
 ```python
 # cli.py
-from injex.ext.cli import Inject, wire
+from injex import Injected
+from injex.ext.cli import wire
 
 from bootstrap import build_container
 
 
 @app.command()
 @wire(build_container())
-def register(email: str, use_case: RegisterUser = Inject()):
+def register(email: str, use_case: Injected[RegisterUser]):
     use_case.execute(email)
 ```
 
@@ -173,14 +175,14 @@ async def open_session(settings: Settings) -> AsyncIterator[Session]:
 
 
 container = Container()
-container.add_instance(Settings, Settings())
-container.add_scoped_factory(Session, open_session)
+container.add_singleton(Settings, instance=Settings())
+container.add_scoped(Session, open_session)
 container.add_transient(UserRepository)
 container.assert_valid()
 
 
 async def handle_request() -> None:
-    async with container.ascope() as scope:
+    async with container.scope() as scope:
         repo_a = await scope.aresolve(UserRepository)
         repo_b = await scope.aresolve(UserRepository)
         assert repo_a.session is repo_b.session  # one session for the request
@@ -189,8 +191,9 @@ async def handle_request() -> None:
 
 Under FastAPI the request scope is opened for you by `injex.ext.fastapi`, so a
 route that asks for `UserRepository` (or the `Session` directly) gets one bound
-to that request and released when it returns. Use `add_scoped_factory` with a
-plain generator when the driver is synchronous — teardown works the same.
+to that request and released when it returns. Use `add_scoped` (or
+`add_scoped_factory`) with a plain generator when the driver is synchronous —
+teardown works the same.
 
 ## Request data in the graph
 
@@ -391,10 +394,28 @@ test setup explicit and restores the original registration when the block exits.
 ```python
 fake_client = FakeApiClient()
 
-with container.override(ApiClient, instance=fake_client):
+with container.override(ApiClient, fake_client):
     command = container.resolve(SyncUsersCommand)
     command.run()
 ```
+
+To prevent tests from accidentally calling real external I/O, tag boundary
+clients with `mark_external()` and run tests inside `isolated()` (or use the
+auto-registered pytest plugin):
+
+```python
+from injex.testing import isolated
+
+container.mark_external(ApiClient)
+
+with isolated(container, overrides={ApiClient: FakeApiClient()}):
+    container.resolve(SyncUsersCommand).run()
+# Missing an override for ApiClient raises UnmockedDependencyException.
+```
+
+In pytest, define an `injex_container` fixture and use `injex_scope`,
+`injex_isolated`, or `@pytest.mark.injex_override({ApiClient: fake_client})`
+directly.
 
 Avoid resolving services at import time. Build the container in a function, then
 call that function from application startup, a CLI entrypoint, or a test fixture.
