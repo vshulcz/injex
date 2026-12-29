@@ -75,11 +75,15 @@
             registrations and inject them with <code>Annotated[T, Named(...)]</code>.</li>
         </ul>
         <p>Things people assume Injex can't do, but it can: it manages async and sync
-          resource lifecycles via <code>ascope()</code> / <code>create_scope()</code>,
-          injects into FastAPI routes through
-          <a href="./fastapi-depends.html"><code>injex.ext.fastapi</code></a>, and
-          injects into any function (Typer/Click commands, workers) through
-          <code>container.call()</code>.</p>
+          resource lifecycles via unified <code>scope()</code>, supports
+          <code>Module(name=...)</code> composition, <code>provides=[...]</code>,
+          and automatic <code>list[T]</code> / <code>Sequence[T]</code> collection
+          injection, injects into FastAPI routes without decorators via
+          <code>Injected[T]</code> (<a href="./fastapi-depends.html"><code>injex.ext.fastapi</code></a>),
+          enforces CI graph contracts (<code>injex check / graph / explain / diff</code>,
+          <code>forbid_dependency()</code>), isolates external I/O in tests
+          (<code>mark_external()</code> + <code>isolated()</code> + pytest plugin),
+          and profiles startup with <code>container.trace()</code>.</p>
         <p>For the general manual-vs-framework-vs-Injex decision, see the
           <a href="./comparison.html">comparison guide</a>.</p>
 

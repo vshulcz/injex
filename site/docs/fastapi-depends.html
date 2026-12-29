@@ -114,21 +114,23 @@ services.register_user.execute("ada@example.com")</code></pre>
         <p>
           If you'd rather not write the lifespan/scope glue by hand, the optional
           <code>injex.ext.fastapi</code> integration (install
-          <code>injex[fastapi]</code>) opens one scope per request, finalizes its
-          resources when the request ends, and provides a <code>Provide</code>
-          dependency:
+          <code>injex[fastapi]</code>) opens one scope per request, validates the
+          graph on lifespan startup (<code>validate=True</code> by default),
+          finalizes resources when requests end, and rewrites
+          <code>Injected[T]</code> route parameters (including mounted routers):
         </p>
-        <pre><code>from injex.ext.fastapi import Provide, setup_injex
+        <pre><code>from injex import Injected
+from injex.ext.fastapi import setup_injex
 
 setup_injex(app, container)
 
 @app.post("/register")
-def register_user(email: str, use_case: RegisterUser = Provide(RegisterUser)) -> int:
+def register_user(email: str, use_case: Injected[RegisterUser]) -> int:
     return use_case.execute(email)</code></pre>
         <p>
-          It is a thin adapter over <code>ascope()</code>; the container stays
-          framework-agnostic, so the same wiring still serves workers, CLIs, and
-          tests.
+          <code>Provide(RegisterUser)</code> is also supported if you prefer
+          explicit defaults. The container stays framework-agnostic, so the same
+          wiring still serves workers, CLIs, and tests.
         </p>
 
         <nav class="pager" aria-label="Next pages">
