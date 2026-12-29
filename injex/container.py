@@ -146,7 +146,13 @@ class _NotFlat(Exception):
 
 
 class Scope:
-    __slots__ = ("_context", "_scoped_instances", "_stack", "container")
+    __slots__ = (
+        "_async_stack",
+        "_context",
+        "_scoped_instances",
+        "_stack",
+        "container",
+    )
 
     def __init__(self, container: "Container", context: dict[Any, Any] | None = None):
         self.container = container
@@ -155,8 +161,9 @@ class Scope:
         # dependencies registered with add_context().
         self._context: dict[Any, Any] = context or {}
         # Created lazily so a scope that opens no resources (the common request
-        # scope) pays nothing for the ExitStack.
+        # scope) pays nothing for the ExitStack / AsyncExitStack.
         self._stack: ExitStack | None = None
+        self._async_stack: AsyncExitStack | None = None
 
     def __enter__(self) -> "Scope":
         return self
@@ -171,10 +178,30 @@ class Scope:
         finally:
             self._scoped_instances.clear()
 
+    async def __aenter__(self) -> "Scope":
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
+        try:
+            suppressed: bool | None = None
+            if self._async_stack is not None:
+                suppressed = await self._async_stack.__aexit__(exc_type, exc, traceback)
+            if self._stack is not None:
+                sync_suppressed = self._stack.__exit__(exc_type, exc, traceback)
+                suppressed = bool(suppressed) or bool(sync_suppressed)
+            return suppressed
+        finally:
+            self._scoped_instances.clear()
+
     def _ensure_stack(self) -> ExitStack:
         if self._stack is None:
             self._stack = ExitStack()
         return self._stack
+
+    def _ensure_async_stack(self) -> AsyncExitStack:
+        if self._async_stack is None:
+            self._async_stack = AsyncExitStack()
+        return self._async_stack
 
     @overload
     def resolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -210,6 +237,25 @@ class Scope:
         """Resolve all unnamed implementations registered for a type."""
         return self.container._resolve_in_scope(interface, self, name)
 
+    @overload
+    async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
+    @overload
+    async def aresolve(self, interface: str, name: str | None = None) -> Any: ...
+    async def aresolve(self, interface: type | str, name: str | None = None) -> Any:
+        """Resolve one service asynchronously from this scope."""
+        container = self.container
+        if name is None:
+            try:
+                creator = container._noscope_creators[interface]
+            except KeyError:
+                creator = container._prime_noscope_creator(interface)
+            if creator is not None:
+                return creator(None)
+        acreator = container._get_async_creator(interface, name)
+        if acreator is not None:
+            return await acreator[0](self)
+        return await container._aresolve_one(interface, self, name, set())  # type: ignore[arg-type]
+
 
 class AsyncScope:
     """Async resolution scope. Async resources opened inside it are finalized
@@ -239,6 +285,9 @@ class AsyncScope:
         if self._stack is None:
             self._stack = AsyncExitStack()
         return self._stack
+
+    def _ensure_async_stack(self) -> AsyncExitStack:
+        return self._ensure_stack()
 
     @overload
     async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -481,7 +530,7 @@ class Container:
     def override(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         *,
         factory: Callable[..., Any] | None = None,
         instance: Any | None = None,
@@ -489,7 +538,11 @@ class Container:
         name: str | None = None,
     ) -> OverrideContext:
         """Temporarily replace a registration; returns a context manager that
-        restores the previous one on exit. Handy for tests."""
+        restores the previous one on exit. Handy for tests.
+
+        Accepts a class or an instance as the second positional argument, or
+        explicit ``factory=`` / ``instance=`` keyword arguments.
+        """
         provided = sum(
             value is not None for value in (implementation, factory, instance)
         )
@@ -498,6 +551,9 @@ class Container:
                 "Provide only one override target: "
                 "implementation, factory, or instance."
             )
+        if implementation is not None and not isinstance(implementation, type):
+            instance = implementation
+            implementation = None
         _ensure_valid_lifestyle(lifestyle)
 
         if instance is not None:
@@ -781,10 +837,17 @@ class Container:
         return scope.resolve_all(interface, name)
 
     def create_scope(self, context: dict[Any, Any] | None = None) -> Scope:
-        """Open a sync scope. Scoped services are cached per-scope; for async
-        resources use ``async with container.ascope()`` instead. ``context`` maps
-        a type registered with add_context() to the value for this scope (e.g.
-        ``{Request: request}``)."""
+        """Open a scope usable with both ``with`` and ``async with``.
+
+        Scoped services are cached per-scope; sync and async resources opened
+        inside it are finalized when the scope exits. ``context`` maps a type
+        registered with add_context() to the value for this scope (e.g.
+        ``{Request: request}``).
+        """
+        return Scope(self, context)
+
+    def scope(self, context: dict[Any, Any] | None = None) -> Scope:
+        """Short alias for :meth:`create_scope` (sync and async scopes)."""
         return Scope(self, context)
 
     def scan(self, *sources: Any) -> None:
@@ -2516,14 +2579,16 @@ class Container:
             for dependency_plan in plan.dependencies
         ]
         if registration.is_resource:
-            stack = self._get_async_stack() if singleton else scope._ensure_stack()
+            stack = (
+                self._get_async_stack() if singleton else scope._ensure_async_stack()
+            )
             cm = asynccontextmanager(factory)(*args)
             return await stack.enter_async_context(cm)
         if registration.is_sync_resource:
             sync_cm = contextmanager(factory)(*args)
             if singleton:
                 return self._get_sync_stack().enter_context(sync_cm)
-            return scope._ensure_stack().enter_context(sync_cm)
+            return scope._ensure_async_stack().enter_context(sync_cm)
         if registration.is_async:
             return await factory(*args)
         return factory(*args)
@@ -2660,21 +2725,87 @@ class Container:
         finally:
             self._resolving.discard(cls)
 
-    def add_singleton(
+    def _add_with_lifestyle(
         self,
+        lifestyle: str,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
+        instance: Any | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> None:
-        """Register a class created once and shared (singleton)."""
+        provided = sum(
+            value is not None for value in (implementation, factory, instance)
+        )
+        if provided > 1:
+            raise ValueError(
+                "Provide only one registration target: "
+                "implementation, factory, or instance."
+            )
+        if instance is not None:
+            self.add_instance(
+                interface,
+                instance,
+                name=name,
+                provides=provides,
+                allow_multiple=allow_multiple,
+            )
+            return
+        if factory is not None:
+            self.register_factory(
+                interface,
+                factory,
+                lifestyle=lifestyle,
+                name=name,
+                provides=provides,
+                allow_multiple=allow_multiple,
+            )
+            return
+        if (
+            implementation is not None
+            and not isinstance(implementation, type)
+            and callable(implementation)
+        ):
+            self.register_factory(
+                interface,
+                implementation,
+                lifestyle=lifestyle,
+                name=name,
+                provides=provides,
+                allow_multiple=allow_multiple,
+            )
+            return
         self.register(
             interface,
             implementation,
-            lifestyle=LifeStyle.SINGLETON,
+            lifestyle=lifestyle,
             name=name,
+            provides=provides,
+            allow_multiple=allow_multiple,
+        )
+
+    def add_singleton(
+        self,
+        interface: type,
+        implementation: Any | None = None,
+        name: str | None = None,
+        *,
+        factory: Callable[..., Any] | None = None,
+        instance: Any | None = None,
+        provides: type | Iterable[type] | None = None,
+        allow_multiple: bool = False,
+    ) -> None:
+        """Register a singleton class, factory, or pre-built instance."""
+        self._add_with_lifestyle(
+            LifeStyle.SINGLETON,
+            interface,
+            implementation,
+            name=name,
+            factory=factory,
+            instance=instance,
             provides=provides,
             allow_multiple=allow_multiple,
         )
@@ -2682,18 +2813,20 @@ class Container:
     def add_transient(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> None:
-        """Register a class created fresh on every resolve (transient)."""
-        self.register(
+        """Register a transient class or factory (fresh on every resolve)."""
+        self._add_with_lifestyle(
+            LifeStyle.TRANSIENT,
             interface,
             implementation,
-            lifestyle=LifeStyle.TRANSIENT,
             name=name,
+            factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
         )
@@ -2701,18 +2834,20 @@ class Container:
     def add_scoped(
         self,
         interface: type,
-        implementation: type | None = None,
+        implementation: Any | None = None,
         name: str | None = None,
         *,
+        factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
     ) -> None:
-        """Register a class created once per scope (scoped)."""
-        self.register(
+        """Register a scoped class or factory (once per scope)."""
+        self._add_with_lifestyle(
+            LifeStyle.SCOPED,
             interface,
             implementation,
-            lifestyle=LifeStyle.SCOPED,
             name=name,
+            factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
         )
