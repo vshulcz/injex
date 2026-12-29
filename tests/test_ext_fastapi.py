@@ -161,3 +161,42 @@ def test_sync_generator_resource_works_with_fastapi_provide():
         assert client.get("/sync-session").json() == {"ok": True}
 
     assert events == ["open", "close"]
+
+
+def test_validate_entrypoints_catches_missing_fastapi_route_deps():
+    from fastapi import APIRouter
+
+    from injex import Injected
+
+    class Unregistered:
+        pass
+
+    container = Container()
+    container.add_singleton(Settings)
+    container.add_transient(Service)
+
+    app = FastAPI()
+    router = APIRouter(prefix="/v1")
+
+    @app.get("/ok")
+    async def ok(svc: Injected[Service]) -> dict[str, str]:
+        return {"name": svc.settings.name}
+
+    @router.get("/missing-injected")
+    async def missing_injected(bad: Injected[Unregistered]) -> dict[str, str]:
+        return {"bad": str(bad)}
+
+    @router.post("/missing-provide")
+    async def missing_provide(
+        bad: Unregistered = Provide(Unregistered),
+    ) -> dict[str, str]:
+        return {"bad": str(bad)}
+
+    app.include_router(router)
+    setup_injex(app, container, validate=False)
+
+    errors = container.validate_entrypoints(app)
+    assert len(errors) == 2
+    labels = " ".join(str(err.service) for err in errors)
+    assert "/v1/missing-injected" in labels
+    assert "/v1/missing-provide" in labels

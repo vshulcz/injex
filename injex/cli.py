@@ -3,6 +3,7 @@
 Subcommands:
     injex check <module>:<attr> [--format text|json] [--forbid SRC:DST]...
                                 [--snapshot FILE] [--root SERVICE]...
+                                [--routes MODULE:APP]...
     injex graph <module>:<attr> [--format text|mermaid|dot|json]
     injex explain <module>:<attr> <service> [--name NAME]
     injex diff <old> <new> [--format text|json] [--fail-on-diff]
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import inspect
 import json
 import os
 import pathlib
@@ -24,7 +26,7 @@ from .errors import ContainerValidationException, ValidationError, _describe_ser
 from .graph import ForbiddenRule, GraphNode, diff_graphs, from_json
 
 
-def _load_container(spec: str) -> Container:
+def _import_attr(spec: str) -> Any:
     if ":" not in spec:
         raise SystemExit(
             f"error: target must be 'module:attribute', got {spec!r} "
@@ -44,9 +46,13 @@ def _load_container(spec: str) -> Container:
         raise SystemExit(f"error: could not import '{module_name}': {exc}") from exc
 
     try:
-        target: Any = getattr(module, attr)
+        return getattr(module, attr)
     except AttributeError:
         raise SystemExit(f"error: '{module_name}' has no attribute '{attr}'") from None
+
+
+def _load_container(spec: str) -> Container:
+    target = _import_attr(spec)
 
     # Accept a Container directly, or a zero-argument factory that returns one.
     if callable(target) and not isinstance(target, Container):
@@ -62,6 +68,34 @@ def _load_container(spec: str) -> Container:
         raise SystemExit(
             f"error: '{spec}' is not a Container (got {type(target).__name__})"
         )
+    return target
+
+
+def _load_route_target(spec: str) -> Any:
+    target = _import_attr(spec)
+    # If the attribute is a zero-argument app factory (no parameters at all and
+    # not already an app/router/command object), invoke it to obtain the app.
+    if callable(target) and not any(
+        hasattr(target, attr)
+        for attr in (
+            "routes",
+            "view_functions",
+            "commands",
+            "registered_commands",
+            "callback",
+        )
+    ):
+        try:
+            sig = inspect.signature(target)
+        except (TypeError, ValueError):
+            sig = None
+        if sig is not None and not sig.parameters:
+            try:
+                return target()
+            except Exception as exc:
+                raise SystemExit(
+                    f"error: failed to build routes target from '{spec}': {exc}"
+                ) from exc
     return target
 
 
@@ -108,8 +142,10 @@ def _check(
     forbid: list[str] | None = None,
     snapshot: str | None = None,
     roots: list[str] | None = None,
+    routes: list[str] | None = None,
 ) -> int:
     rules = [_parse_forbid_rule(raw) for raw in (forbid or [])]
+    route_targets = [_load_route_target(raw) for raw in (routes or [])]
     try:
         container = _load_container(spec)
     except ContainerValidationException as exc:
@@ -118,6 +154,7 @@ def _check(
         errors = container.validate(
             roots=roots if roots else None,
             forbidden_rules=rules,
+            entrypoints=route_targets,
         )
         if snapshot is not None:
             snapshot_path = pathlib.Path(snapshot)
@@ -233,6 +270,16 @@ def main(argv: list[str] | None = None) -> int:
         metavar="SERVICE",
         help="Report registered services unreachable from the given root(s).",
     )
+    check.add_argument(
+        "--routes",
+        action="append",
+        default=[],
+        metavar="MODULE:APP",
+        help=(
+            "Validate Injected[T]/Provide(T)/Inject() parameters on an app, "
+            "router, factory, or callable (repeatable)."
+        ),
+    )
 
     graph = subcommands.add_parser(
         "graph",
@@ -293,6 +340,7 @@ def main(argv: list[str] | None = None) -> int:
             forbid=args.forbid,
             snapshot=args.snapshot,
             roots=args.root,
+            routes=args.routes,
         )
     if args.command == "graph":
         return _graph(args.target, output_format=args.format)

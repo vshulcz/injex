@@ -14,6 +14,12 @@ from typing import (
     overload,
 )
 
+from .entrypoints import (
+    collect_entrypoints as _collect_entrypoints,
+)
+from .entrypoints import (
+    extract_entrypoint_dependencies as _extract_entrypoint_dependencies,
+)
 from .errors import (
     AsyncResolutionRequiredException,
     ContainerValidationException,
@@ -962,6 +968,7 @@ class Container:
         *,
         roots: Iterable[type | str] | None = None,
         forbidden_rules: Iterable[ForbiddenRule] = (),
+        entrypoints: Iterable[Any] = (),
     ) -> list[ValidationError]:
         """Validate registered dependency graphs without creating service instances."""
         errors: list[ValidationError] = []
@@ -976,6 +983,14 @@ class Container:
                     if marker not in seen:
                         seen.add(marker)
                         errors.append(error)
+
+        entrypoint_list = list(entrypoints)
+        if entrypoint_list:
+            for error in self.validate_entrypoints(*entrypoint_list):
+                marker = (error.service, error.name, error.message)
+                if marker not in seen:
+                    seen.add(marker)
+                    errors.append(error)
 
         all_rules = [*self._forbidden_rules, *forbidden_rules]
         nodes: list[GraphNode] | None = None
@@ -1022,6 +1037,47 @@ class Container:
                     )
                 )
 
+        return errors
+
+    def validate_entrypoints(self, *targets: Any) -> list[ValidationError]:
+        """Validate ``Injected[T]``, ``Provide(T)``, and ``Inject()`` parameters
+        on route handlers, CLI commands, tasks, or apps without instantiating services.
+        """
+        errors: list[ValidationError] = []
+        seen: set[tuple[Any, str | None, str]] = set()
+        for target in targets:
+            for label, func in _collect_entrypoints(target):
+                source_key: tuple[type | str, str | None] = (label, None)
+                path: list[tuple[type | str, str | None]] = [source_key]
+                for (
+                    param_name,
+                    dep_type,
+                    has_default,
+                ) in _extract_entrypoint_dependencies(func):
+                    if dep_type == inspect.Parameter.empty:
+                        err = ValidationError(
+                            label,
+                            None,
+                            f"Missing type annotation for dependency '{param_name}'.",
+                            code="missing_annotation",
+                            path=(label,),
+                        )
+                        marker = (err.service, err.name, err.message)
+                        if marker not in seen:
+                            seen.add(marker)
+                            errors.append(err)
+                        continue
+                    for error in self._validate_dependency(
+                        dep_type,
+                        source_key,
+                        path,
+                        param_name,
+                        has_default=has_default,
+                    ):
+                        marker = (error.service, error.name, error.message)
+                        if marker not in seen:
+                            seen.add(marker)
+                            errors.append(error)
         return errors
 
     def assert_valid(self, *, roots: Iterable[type | str] | None = None) -> None:
