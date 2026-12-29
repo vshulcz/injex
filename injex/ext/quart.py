@@ -20,9 +20,18 @@ A service registered with ``container.add_context(Request)`` receives the live
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from quart import Quart, Request, g, request
 
 from injex import Container
+from injex.ext._injected import inject_handler
+
+
+def inject(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve ``Injected[T]`` parameters from ``quart.g.injex``."""
+    return inject_handler(func, lambda _args, _kwargs: g.get("injex"))
 
 
 def setup_injex(app: Quart, container: Container) -> None:

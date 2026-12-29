@@ -28,6 +28,21 @@ from django.core.exceptions import ImproperlyConfigured
 from django.http import HttpRequest, HttpResponse
 
 from injex import Container
+from injex.ext._injected import inject_handler
+
+
+def inject(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve ``Injected[T]`` parameters from ``request.injex``."""
+
+    def _get_scope(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        request = (
+            kwargs.get("request")
+            if "request" in kwargs
+            else (args[0] if args else None)
+        )
+        return getattr(request, "injex", None)
+
+    return inject_handler(func, _get_scope)
 
 
 def _load_container() -> Container:
