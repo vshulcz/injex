@@ -123,6 +123,8 @@ def _cached_injected_properties(
     properties = []
     for name in dir(cls):
         attr = getattr(cls, name)
+        if isinstance(attr, property):
+            attr = attr.fget
         if callable(attr) and is_injectable(attr):
             properties.append((name, attr))
     return tuple(properties)
