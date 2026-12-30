@@ -914,6 +914,13 @@ th {
   text-transform: uppercase;
 }
 
+th.col-accent,
+td.col-accent {
+  background: rgba(139, 211, 221, 0.07);
+  color: var(--text);
+  font-weight: 600;
+}
+
 .pager {
   display: grid;
   grid-template-columns: 1fr 1fr;

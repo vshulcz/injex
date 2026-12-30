@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Injex — tiny typed DI for Python</title>
+    <title>Injex — fast, zero-dependency typed DI for Python</title>
     <meta
       name="description"
-      content="Tiny typed dependency injection for Python apps that want explicit wiring, scoped lifetimes, test overrides, and graph validation without a framework-sized container."
+      content="Fast, zero-dependency typed dependency injection for Python: CI graph and route validation, Injected[T] for FastAPI/web/CLI/workers, Generics, nested scopes, and 0.333 us resolves."
     />
     <meta
       name="keywords"
-      content="python dependency injection, python di container, typed dependency injection, clean architecture python, python service wiring, python ioc container"
+      content="python dependency injection, python di container, typed dependency injection, fastapi dependency injection, clean architecture python, python ioc container"
     />
     <meta
       name="google-site-verification"
@@ -20,20 +20,20 @@
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
     <link rel="canonical" href="https://vshulcz.github.io/injex/" />
     <link rel="alternate" type="text/plain" href="https://vshulcz.github.io/injex/llms.txt" title="LLMs.txt" />
-    <meta property="og:title" content="Injex — tiny typed DI for Python" />
+    <meta property="og:title" content="Injex — fast, zero-dependency typed DI for Python" />
     <meta
       property="og:description"
-      content="Explicit wiring, scoped lifetimes, test overrides, and graph validation for Python services, CLIs, and workers."
+      content="CI graph and route validation, Injected[T] across 8 web frameworks, CLIs, and workers, Generics, nested scopes, and 0.333 us resolves with zero runtime dependencies."
     />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://vshulcz.github.io/injex/" />
     <meta property="og:site_name" content="Injex" />
     <meta property="og:image" content="https://vshulcz.github.io/injex/assets/og-card.png" />
     <meta name="twitter:card" content="summary" />
-    <meta name="twitter:title" content="Injex — tiny typed DI for Python" />
+    <meta name="twitter:title" content="Injex — fast, zero-dependency typed DI for Python" />
     <meta
       name="twitter:description"
-      content="Explicit wiring, scoped lifetimes, test overrides, and graph validation for Python services, CLIs, and workers."
+      content="CI graph and route validation, Injected[T] for FastAPI/web/CLI/workers, Generics, nested scopes, and 0.333 us resolves."
     />
     <meta name="twitter:image" content="https://vshulcz.github.io/injex/assets/og-card.png" />
     <script type="application/ld+json">
@@ -47,8 +47,8 @@
         "runtimePlatform": "Python 3.10, Python 3.11, Python 3.12, Python 3.13, Python 3.14",
         "softwareVersion": "1.12.0",
         "applicationCategory": "DeveloperApplication",
-        "description": "Tiny typed dependency injection for Python apps: explicit wiring, graph validation, zero runtime dependencies, and fast repeated resolves.",
-        "keywords": "python dependency injection, python di container, FastAPI service wiring, Typer dependency injection, clean architecture Python, dependency injection benchmark",
+        "description": "Fast, zero-dependency typed dependency injection for Python: CI graph and route validation, Injected[T] across web frameworks, CLIs, and workers, Generics, nested scopes, and pytest I/O isolation.",
+        "keywords": "python dependency injection, python di container, FastAPI dependency injection, Typer dependency injection, clean architecture Python, dependency injection benchmark",
         "license": "https://github.com/vshulcz/injex/blob/main/LICENSE",
         "url": "https://vshulcz.github.io/injex/",
         "downloadUrl": "https://pypi.org/project/injex/",
@@ -74,10 +74,10 @@
     <header class="nav">
       <a class="brand" href="#top">Injex</a>
       <nav aria-label="Primary navigation">
-        <a href="#why">Why</a>
-        <a href="#performance">Performance</a>
-        <a href="#fit">Use cases</a>
         <a href="#code">Example</a>
+        <a href="#features">Features</a>
+        <a href="#performance">Benchmarks</a>
+        <a href="#compare">Compare</a>
         <a href="./docs/">Docs</a>
         <a href="https://github.com/vshulcz/injex">GitHub</a>
       </nav>
@@ -86,37 +86,25 @@
     <main id="content">
       <section id="top" class="hero section">
         <div class="hero-copy">
-          <p class="eyebrow">Zero dependencies · CI graph check · no framework lock-in</p>
-          <h1>One validated service graph for Python APIs, workers, and CLIs.</h1>
+          <p class="eyebrow">Zero runtime deps · 0.333 µs/op · CI graph &amp; route validation</p>
+          <h1>Fast, zero-dependency typed DI for Python.</h1>
           <p class="lead">
-            Injex keeps application wiring explicit with normal type hints,
-            scoped resources, isolated test overrides, and graph validation before startup.
-            Catch missing registrations, cycles, and captive dependencies in CI without
-            opening a database pool or HTTP client.
+            Wire your service graph once at the composition root with plain Python
+            classes. Validate every service, layer boundary, and HTTP route in CI
+            before startup — then reuse that graph across FastAPI, web frameworks,
+            CLIs, background workers, and isolated pytest runs.
           </p>
           <div class="hero-badges" aria-label="Project strengths">
             <span class="badge">Python 3.10–3.14</span>
-            <span class="badge">PEP 561 typed</span>
-            <span class="badge">No runtime deps</span>
-            <span class="badge">CI graph check</span>
+            <span class="badge">0 runtime deps</span>
+            <span class="badge">Generic[T] &amp; NewType</span>
+            <span class="badge">CI route check</span>
           </div>
           <div class="actions">
-            <a class="primary" href="./docs/getting-started.html">Start in 2 minutes</a>
-            <a href="https://github.com/vshulcz/injex">View on GitHub</a>
-            <a href="https://pypi.org/project/injex/">PyPI package</a>
+            <a class="primary" href="./docs/getting-started.html">Get started</a>
+            <a href="https://github.com/vshulcz/injex">Star on GitHub</a>
+            <a href="https://pypi.org/project/injex/">PyPI</a>
           </div>
-          <p class="article-note">
-            Articles:
-            <a
-              href="https://vshulcz.hashnode.dev/when-python-manual-wiring-turns-into-copy-paste-architecture"
-              >manual wiring</a
-            >
-            ·
-            <a
-              href="https://vshulcz.hashnode.dev/where-should-dependency-wiring-live-in-a-python-app"
-              >dependency wiring</a
-            >
-          </p>
         </div>
 
         <aside class="hero-panel" aria-label="Package summary">
@@ -125,63 +113,141 @@
               <span class="dot"></span><span class="dot"></span><span class="dot"></span>
             </div>
             <code>pip install injex</code>
-            <small>Pure Python package. No runtime dependencies.</small>
+            <small>Pure Python. PEP 561 typed. Zero dependencies.</small>
           </div>
           <div class="metric-card">
-            <strong>Validate</strong>
-            <span>Check the dependency graph before constructing services.</span>
+            <strong>0.333 µs/op</strong>
+            <span>Compiled fast-path resolves — 2.4× faster than dishka, 5× faster than dependency-injector.</span>
           </div>
           <div class="metric-card">
-            <strong>Check in CI</strong>
-            <span><code>python -m injex check</code> fails the build on a broken graph.</span>
+            <strong>CI Gate</strong>
+            <span><code>injex check --routes</code> catches missing bindings, cycles, and layer leaks without starting services.</span>
           </div>
           <div class="metric-card">
-            <strong>Override</strong>
-            <span>Swap external dependencies in a precise test scope.</span>
+            <strong>Isolated Tests</strong>
+            <span><code>mark_external()</code> + pytest plugin block unmocked external I/O automatically.</span>
           </div>
         </aside>
       </section>
 
       <section class="strip section" aria-label="Project highlights">
         <div><strong>0</strong><span>runtime dependencies</span></div>
-        <div><strong>3</strong><span>lifetimes: singleton, transient, scoped</span></div>
-        <div><strong>injex check</strong><span>CI graph guard without construction</span></div>
-        <div><strong>typed</strong><span>constructor injection from annotations</span></div>
+        <div><strong>0.333 µs</strong><span>median graph resolve</span></div>
+        <div><strong>15+</strong><span>web, CLI &amp; worker adapters</span></div>
+        <div><strong>CI gate</strong><span>routes, layers &amp; snapshots</span></div>
       </section>
 
-      <section id="why" class="section split">
+      <section id="code" class="section code-section">
         <div>
-          <p class="eyebrow">Why it exists</p>
-          <h2>Keep construction at the edge.</h2>
-        </div>
-        <div>
+          <p class="eyebrow">15-second example</p>
+          <h2>Plain domain classes. Verified routes in CI.</h2>
           <p>
-            Small Python apps often start with direct constructor calls. That is
-            the right default. Injex becomes useful when the same service graph is
-            repeated across API startup, CLI commands, workers, and tests.
+            Domain classes never import <code>injex</code>. FastAPI routes use
+            decorator-free <code>Injected[T]</code>, and <code>injex check --routes</code>
+            verifies the entire container and every route handler in CI without
+            opening a database pool or HTTP client.
           </p>
-          <p>
-            Keep one composition root. Keep application code framework-agnostic.
-            Validate the graph before real services are created.
-          </p>
+          <div class="actions">
+            <a href="./docs/getting-started.html">Read the guide</a>
+            <a href="./docs/api.html">API reference</a>
+          </div>
         </div>
+        <pre><code>from fastapi import FastAPI
+from injex import Container, Injected
+from injex.ext.fastapi import setup_injex
+
+class OrderRepo:
+    def save(self, sku: str) -&gt; int: ...
+
+class CreateOrder:
+    def __init__(self, repo: OrderRepo):
+        self.repo = repo
+
+container = Container()
+container.add_scoped(OrderRepo)
+container.add_transient(CreateOrder)
+
+app = FastAPI()
+setup_injex(app, container)  # per-request scope + startup check
+
+@app.post("/orders")
+async def create(sku: str, use_case: Injected[CreateOrder]):
+    return {"id": use_case.repo.save(sku)}
+
+# In CI (zero services constructed):
+# $ injex check app:container --routes app:app</code></pre>
+      </section>
+
+      <section id="features" class="cards section" aria-label="Capabilities">
+        <article>
+          <span class="card-icon">01</span>
+          <h3>CI graph &amp; route contract</h3>
+          <p>Catch missing registrations, cycles, captive scoped deps, broken
+            routes (<code>--routes</code>), and forbidden layer imports
+            (<code>forbid_dependency()</code>) before startup. Export JSON/Mermaid/DOT,
+            diff PRs with <code>injex diff</code>, and enforce via <code>.pre-commit-hooks.yaml</code>.</p>
+        </article>
+        <article>
+          <span class="card-icon">02</span>
+          <h3>Modern Python typing</h3>
+          <p>Closed and open parameterized <code>Generic[T]</code> with
+            <code>TypeVar</code> substitution, distinct <code>NewType</code> keys,
+            lazy <code>Callable[[], T]</code> / <code>Callable[[], Awaitable[T]]</code>
+            factories, <code>list[T]</code> multi-binding collections, and
+            <code>Annotated[T, Named(...)]</code>.</p>
+        </article>
+        <article>
+          <span class="card-icon">03</span>
+          <h3>Nested scopes &amp; resilient teardown</h3>
+          <p>Unified sync/async <code>container.scope()</code> and nested
+            <code>scope.scope(context={...})</code> with cycle-safe async
+            singletons, strict LIFO teardown (<code>ExceptionGroup</code> on
+            Python 3.11+), and opt-in <code>container.trace()</code> profiling.</p>
+        </article>
+        <article>
+          <span class="card-icon">04</span>
+          <h3>Isolated tests &amp; pytest plugin</h3>
+          <p>Tag I/O boundaries with <code>mark_external()</code> so
+            <code>isolated()</code> and auto-registered pytest fixtures
+            (<code>injex_scope</code>, <code>injex_isolated</code>,
+            <code>@pytest.mark.injex_override</code>) fail fast on unmocked
+            external calls.</p>
+        </article>
+        <article>
+          <span class="card-icon">05</span>
+          <h3>Injected[T] everywhere</h3>
+          <p>Per-request scopes and <code>Injected[T]</code> across FastAPI,
+            Starlette, Litestar, Flask, Quart, Sanic, aiohttp, and Django, plus
+            Typer/Click (<code>@wire</code>) and Celery, arq, taskiq, RQ,
+            dramatiq, aiogram, and FastStream.</p>
+        </article>
+        <article>
+          <span class="card-icon">06</span>
+          <h3>Modules, call() &amp; scan()</h3>
+          <p>Split large graphs with <code>Module("name")</code> +
+            <code>container.include()</code>, bind multiple interfaces via
+            <code>provides=[...]</code>, wire plain functions with
+            <code>call()</code> / <code>acall()</code>, or opt into
+            <code>@injectable</code> + <code>scan()</code>.</p>
+        </article>
       </section>
 
       <section id="performance" class="section benchmark-showcase">
         <div class="benchmark-copy">
-          <p class="eyebrow">Performance</p>
-          <h2>Small container. Fast hot path.</h2>
+          <p class="eyebrow">Benchmarks</p>
+          <h2>Compiled hot path. Near-manual speed.</h2>
           <p>
-            Injex caches dependency plans and uses a fast resolve path for
-            the common service-layer graph: singleton infrastructure plus
-            transient application services.
+            Injex compiles and caches a flat creator per service graph so repeated
+            resolves avoid reflection overhead while staying pure Python and
+            zero-dependency.
           </p>
           <p>
-            On this synthetic benchmark, Injex resolves the graph in
-            <strong>0.333 µs/op</strong>, staying zero-dependency and explicit.
+            On the project service-graph benchmark (Python 3.13.5 / macOS arm64),
+            Injex resolves in <strong>0.333 µs/op</strong> — 2.4× faster than
+            dishka and 5.1× faster than dependency-injector.
           </p>
           <div class="actions">
-            <a href="./docs/performance.html">Read performance notes</a>
+            <a href="./docs/performance.html">Performance notes</a>
             <a href="https://github.com/vshulcz/injex/blob/main/benchmarks/resolve_graph.py">Benchmark source</a>
           </div>
         </div>
@@ -192,11 +258,11 @@
             <small>median resolve time</small>
           </div>
           <div class="benchmark-bars">
-            <div style="--bar: 31%"><span>manual</span><strong>0.266</strong></div>
+            <div style="--bar: 31%"><span>manual wiring</span><strong>0.266</strong></div>
             <div class="accent" style="--bar: 38%"><span>Injex</span><strong>0.333</strong></div>
             <div style="--bar: 90%"><span>dishka</span><strong>0.786</strong></div>
-            <div style="--bar: 100%"><span>Wireup same scope</span><strong>0.872</strong></div>
-            <div style="--bar: 100%"><span>Wireup scope/op</span><strong>1.544</strong></div>
+            <div style="--bar: 100%"><span>Wireup (same scope)</span><strong>0.872</strong></div>
+            <div style="--bar: 100%"><span>Wireup (scope/op)</span><strong>1.544</strong></div>
             <div style="--bar: 100%"><span>dependency-injector</span><strong>1.709</strong></div>
           </div>
           <p>
@@ -205,241 +271,158 @@
         </div>
       </section>
 
-      <section id="fit" class="cards section" aria-label="Use cases">
-        <article>
-          <span class="card-icon">01</span>
-          <h3>Services</h3>
-          <p>Wire repositories, gateways, clients, and use cases once at startup.</p>
-        </article>
-        <article>
-          <span class="card-icon">02</span>
-          <h3>Workers</h3>
-          <p>Create one scope per job or message while reusing long-lived clients.</p>
-        </article>
-        <article>
-          <span class="card-icon">03</span>
-          <h3>Tests</h3>
-          <p>Override external dependencies inside one explicit <code>with</code> block.</p>
-        </article>
-        <article>
-          <span class="card-icon">04</span>
-          <h3>CLIs</h3>
-          <p>Share settings, API clients, and commands without module singletons.</p>
-        </article>
-      </section>
-
-      <section id="code" class="section code-section">
-        <div>
-          <p class="eyebrow">Quick start</p>
-          <h2>Normal Python types. One small container.</h2>
-          <p>
-            Register services at the boundary, validate wiring, then resolve the
-            application service. Constructors stay plain and readable.
-          </p>
-          <div class="actions">
-            <a href="./docs/getting-started.html">Read the guide</a>
-            <a href="./docs/api.html">API reference</a>
-          </div>
-        </div>
-        <pre><code>from injex import Container
-
-class Repository:
-    pass
-
-class Service:
-    def __init__(self, repo: Repository):
-        self.repo = repo
-
-container = Container()
-container.add_singleton(Repository)
-container.add_transient(Service)
-container.assert_valid()
-
-service = container.resolve(Service)</code></pre>
-      </section>
-
-      <section id="features" class="cards section" aria-label="Capabilities">
-        <article>
-          <span class="card-icon">★</span>
-          <h3>CI graph contract &amp; architecture rules</h3>
-          <p>Check missing deps, cycles, captive dependencies, and
-            <code>forbid_dependency()</code> rules before startup; diff JSON
-            graph snapshots and run <code>injex check / graph / explain / diff</code>.</p>
-        </article>
-        <article>
-          <span class="card-icon">★</span>
-          <h3>Modules, collections &amp; resources</h3>
-          <p>Compose graphs with <code>Module(name=...)</code>, share one
-            instance via <code>provides=[...]</code>, inject
-            <code>list[T]</code> / <code>Sequence[T]</code> automatically, and
-            finalize sync/async resources on scope exit.</p>
-        </article>
-        <article>
-          <span class="card-icon">★</span>
-          <h3>Unified sync &amp; async scopes</h3>
-          <p>Use <code>with container.scope()</code> or
-            <code>async with container.scope()</code> with
-            <code>aresolve()</code>; sync subgraphs keep compiled fast-path
-            speed, and <code>container.trace()</code> profiles startup on demand.</p>
-        </article>
-        <article>
-          <span class="card-icon">★</span>
-          <h3>Isolated tests &amp; pytest plugin</h3>
-          <p>Tag I/O boundaries with <code>mark_external()</code> so
-            <code>isolated()</code> and auto-registered pytest fixtures
-            (<code>injex_isolated</code>, <code>injex_override</code>) block
-            unmocked external calls.</p>
-        </article>
-        <article>
-          <span class="card-icon">★</span>
-          <h3>FastAPI, CLI &amp; tasks via Injected[T]</h3>
-          <p>Use <code>Injected[T]</code> without route decorators in FastAPI
-            (<code>setup_injex</code> validates on startup), Typer/Click
-            (<code>@wire</code>), and task runners (<code>@inject</code> /
-            <code>@ainject</code>).</p>
-        </article>
-        <article>
-          <span class="card-icon">★</span>
-          <h3>Function injection &amp; scan</h3>
-          <p><code>call()</code> / <code>acall()</code> wire any callable, and
-            <code>@injectable</code> + <code>container.scan()</code> register a
-            module without hiding the graph.</p>
-        </article>
-      </section>
-
-      <section class="section comparison">
-        <p class="eyebrow">Positioning</p>
-        <h2>Small by design, useful by contract.</h2>
+      <section id="compare" class="section comparison">
+        <p class="eyebrow">Head-to-head</p>
+        <h2>How Injex compares.</h2>
         <p>
-          Injex is not a configuration framework. It covers the boring path:
-          typed constructor injection, scoped lifetimes, factories, named
-          registrations, test overrides, and validation without object creation.
+          Honest trade-offs against the main Python DI containers. Pick
+          <code>dependency-injector</code> for a YAML/env config DSL, or
+          <code>dishka</code> for custom multi-tier scope enums.
         </p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="col-accent">Injex</th>
+                <th>dishka</th>
+                <th>Wireup</th>
+                <th>dependency-injector</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Zero runtime dependencies</td>
+                <td class="col-accent">Yes</td>
+                <td>Yes</td>
+                <td>No</td>
+                <td>Yes (Cython)</td>
+              </tr>
+              <tr>
+                <td>Median resolve time</td>
+                <td class="col-accent">0.333 µs</td>
+                <td>0.786 µs</td>
+                <td>0.872 µs</td>
+                <td>1.709 µs</td>
+              </tr>
+              <tr>
+                <td>Pure domain classes (no DI imports)</td>
+                <td class="col-accent">Yes</td>
+                <td>Yes</td>
+                <td>Partial (<code>@injectable</code>)</td>
+                <td>Yes</td>
+              </tr>
+              <tr>
+                <td>Static CI graph &amp; route CLI (<code>--routes</code>, pre-commit)</td>
+                <td class="col-accent">Yes</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Architecture rules (<code>forbid_dependency</code>) &amp; graph diffs</td>
+                <td class="col-accent">Yes</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Closed &amp; open <code>Generic[T]</code>, <code>NewType</code>, lazy factories</td>
+                <td class="col-accent">Yes</td>
+                <td>Yes</td>
+                <td>Partial</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td><code>Injected[T]</code> across web, CLI &amp; workers</td>
+                <td class="col-accent">8 web + CLI + 7 workers</td>
+                <td>Yes (<code>FromDishka</code>)</td>
+                <td>Yes</td>
+                <td>Partial (<code>Provide</code>)</td>
+              </tr>
+              <tr>
+                <td>Nested scopes &amp; resilient LIFO teardown</td>
+                <td class="col-accent">Yes (<code>ExceptionGroup</code>)</td>
+                <td>Yes (custom ladders)</td>
+                <td>2-tier</td>
+                <td>Manual</td>
+              </tr>
+              <tr>
+                <td>Built-in pytest plugin &amp; unmocked I/O guard</td>
+                <td class="col-accent">Yes (<code>mark_external</code>)</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Opt-in resolution tracing (<code>trace()</code>)</td>
+                <td class="col-accent">Yes (0% idle overhead)</td>
+                <td>No</td>
+                <td>No</td>
+                <td>No</td>
+              </tr>
+              <tr>
+                <td>Config / env provider DSL</td>
+                <td class="col-accent">No (use <code>pydantic-settings</code>)</td>
+                <td>No</td>
+                <td>No</td>
+                <td>Yes</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <div class="actions">
-          <a href="./docs/why.html">Read why Injex</a>
-          <a href="./docs/comparison.html">Comparison guide</a>
-          <a href="./docs/performance.html">Performance notes</a>
-          <a href="./docs/usage.html">Usage scenarios</a>
-        </div>
-      </section>
-
-      <section class="section decision" aria-label="Decision guide">
-        <div>
-          <h3>Use Injex when</h3>
-          <ul>
-            <li>one service graph is reused by APIs, CLIs, workers, and tests;</li>
-            <li>test doubles should replace external services explicitly;</li>
-            <li>startup should validate wiring before real objects are built.</li>
-          </ul>
-        </div>
-        <div>
-          <h3>Skip it when</h3>
-          <ul>
-            <li>manual constructor calls are still clear enough;</li>
-            <li>your framework dependency system covers every entrypoint;</li>
-            <li>you need a large provider/configuration DSL.</li>
-          </ul>
+          <a href="./docs/di-frameworks.html">Detailed framework comparison</a>
+          <a href="./docs/comparison.html">Manual vs DI guide</a>
+          <a href="./docs/fastapi-depends.html">FastAPI Depends boundary</a>
         </div>
       </section>
 
       <section class="section docs-preview">
         <p class="eyebrow">Documentation</p>
-        <h2>Docs built around decisions, not only API calls.</h2>
+        <h2>Guides, recipes, and reference.</h2>
         <div class="docs-grid">
           <a href="./docs/getting-started.html">
             <span>01</span>
             <strong>Getting started</strong>
-            <small>Install, register, validate, resolve.</small>
+            <small>Install, register, validate, and resolve in 2 minutes.</small>
           </a>
           <a href="./docs/validation.html">
             <span>02</span>
-            <strong>Graph validation</strong>
-            <small>Catch missing registrations and cycles before startup.</small>
+            <strong>CI validation &amp; routes</strong>
+            <small>Check graphs, FastAPI/web routes, layer rules, and snapshots in CI.</small>
           </a>
-          <a href="./docs/comparison.html">
+          <a href="./docs/async.html">
             <span>03</span>
-            <strong>Comparison guide</strong>
-            <small>Manual wiring, framework DI, Injex, or larger containers.</small>
+            <strong>Async &amp; nested scopes</strong>
+            <small>Async factories, generator resources, child scopes, and LIFO teardown.</small>
+          </a>
+          <a href="./docs/fastapi-depends.html">
+            <span>04</span>
+            <strong>FastAPI &amp; web adapters</strong>
+            <small>Decorator-free Injected[T] and per-request scopes across 8 frameworks.</small>
           </a>
           <a href="./docs/recipes.html">
-            <span>04</span>
-            <strong>Recipes</strong>
-            <small>FastAPI, worker jobs, CLI commands, and test overrides.</small>
+            <span>05</span>
+            <strong>Recipes &amp; testing</strong>
+            <small>Workers, Typer CLIs, mark_external(), isolated(), and pytest fixtures.</small>
           </a>
-          <a href="./docs/python-dependency-injection.html">
-            <span>Guide</span>
-            <strong>Python dependency injection</strong>
-            <small>When DI helps in Python, and where a small container fits.</small>
+          <a href="./docs/api.html">
+            <span>06</span>
+            <strong>API reference</strong>
+            <small>Container, Module, Scope, Generics, NewType, trace(), and CLI.</small>
           </a>
-          <a href="./articles/why-tiny-python-di.html">
-            <span>Article</span>
-            <strong>Why a tiny Python DI container</strong>
-            <small>Why a small container can fit Python services and clean architecture.</small>
-          </a>
-          <a
-            href="https://vshulcz.hashnode.dev/when-python-manual-wiring-turns-into-copy-paste-architecture"
-          >
-            <span>Hashnode</span>
-            <strong>When Python wiring turns into copy-paste</strong>
-            <small>The background story behind the composition-root problem.</small>
-          </a>
-          <a
-            href="https://vshulcz.hashnode.dev/where-should-dependency-wiring-live-in-a-python-app"
-          >
-            <span>Hashnode</span>
-            <strong>Where should dependency wiring live?</strong>
-            <small>FastAPI, Typer, workers, tests, and the application composition root.</small>
-          </a>
-          <a
-            href="https://dev.to/vshulcz/when-python-manual-wiring-turns-into-copy-paste-architecture-2ib6"
-          >
-            <span>DEV</span>
-            <strong>When Python wiring turns into copy-paste</strong>
-            <small>The same article mirrored for the DEV Community.</small>
-          </a>
-          <a
-            href="https://dev.to/vshulcz/fast-dependency-injection-in-python-without-a-provider-framework-3dko"
-          >
-            <span>DEV</span>
-            <strong>Fast dependency injection without a provider framework</strong>
-            <small>The 1.3.0 article: boundary, benchmark, and trade-offs.</small>
-          </a>
-          <a href="https://x.com/vshulcz_dev">
-            <span>X</span>
-            <strong>Updates on X</strong>
-            <small>Release notes and notes on explicit typed wiring in Python.</small>
-          </a>
-        </div>
-      </section>
-
-      <section class="section topic-section">
-        <p class="eyebrow">Python dependency injection</p>
-        <h2>A small Python DI container for explicit service wiring.</h2>
-        <p>
-          Injex is a Python dependency injection container for projects that want
-          typed constructor injection, clean architecture boundaries, startup graph
-          validation, and test overrides without adding a large provider framework.
-        </p>
-        <div class="keyword-list" aria-label="Related topics">
-          <span>python dependency injection</span>
-          <span>python di container</span>
-          <span>typed dependency injection</span>
-          <span>clean architecture python</span>
-        </div>
-        <div class="actions">
-          <a href="./docs/python-dependency-injection.html">Read the guide</a>
-          <a href="./docs/comparison.html">Compare approaches</a>
-          <a href="./articles/why-tiny-python-di.html">Read the article</a>
         </div>
       </section>
     </main>
 
     <footer class="site-footer">
-      <span>Injex · tiny typed dependency injection for Python.</span>
+      <span>Injex · fast, zero-dependency typed DI for Python.</span>
       <span>
         <a href="./docs/">Docs</a> ·
         <a href="https://github.com/vshulcz/injex">GitHub</a> ·
-        <a href="https://pypi.org/project/injex/">PyPI</a>
+        <a href="https://pypi.org/project/injex/">PyPI</a> ·
+        <a href="./llms.txt">llms.txt</a>
       </span>
     </footer>
   </body>
