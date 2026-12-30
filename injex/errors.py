@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args, get_origin
 
 
 class DIException(Exception):
@@ -134,4 +134,11 @@ class UnmockedDependencyException(DIException):
 def _describe_service(service: type | str) -> str:
     if isinstance(service, str):
         return service
+    origin = get_origin(service)
+    if origin is not None:
+        args = get_args(service)
+        origin_name = getattr(origin, "__name__", None)
+        if origin_name and args:
+            arg_names = [_describe_service(arg) for arg in args]
+            return f"{origin_name}[{', '.join(arg_names)}]"
     return getattr(service, "__name__", str(service))

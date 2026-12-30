@@ -52,15 +52,18 @@ from .planning import (
     _cached_property_dependencies,
     _cached_type_hints,
     _DependencyPlan,
+    _extract_lazy_factory,
     _FactoryPlan,
     _get_callable_plan,
     _get_parameters,
     _get_type_hints,
+    _has_typevar,
     _make_constant_creator,
     _make_fast_raw_creator,
     _none_creator,
     _normalize_dependency_type,
     _ServicePlan,
+    _substitute_typevars,
 )
 from .registry import (
     _SCAN_ATTR,
@@ -73,6 +76,41 @@ from .registry import (
 from .trace import TraceEvent, TraceReport
 
 _MISSING = object()
+
+
+def _unwrap_generic_class(cls_or_alias: Any) -> tuple[Any, dict[Any, Any] | None]:
+    """Unwrap a parameterized generic class (e.g. ``Box[User]``) into
+    ``(Box, {T: User})``. Plain classes pass through with ``None``."""
+    if isinstance(cls_or_alias, type):
+        return cls_or_alias, None
+    origin = get_origin(cls_or_alias)
+    if isinstance(origin, type):
+        params = getattr(origin, "__parameters__", ())
+        args = get_args(cls_or_alias)
+        if params and len(params) == len(args):
+            return origin, dict(zip(params, args, strict=True))
+        return origin, None
+    return cls_or_alias, None
+
+
+def _substitute_dependency_plan(
+    dep: _DependencyPlan, typevar_map: dict[Any, Any]
+) -> _DependencyPlan:
+    new_type = _substitute_typevars(dep.dependency_type, typevar_map)
+    if new_type is dep.dependency_type:
+        return dep
+    new_key = (
+        (new_type, dep.dependency_key[1]) if dep.dependency_key is not None else None
+    )
+    return _DependencyPlan(
+        name=dep.name,
+        dependency_type=new_type,
+        dependency_key=new_key,
+        is_optional=dep.is_optional,
+        has_default=dep.has_default,
+        default=dep.default,
+        inject_container=dep.inject_container,
+    )
 
 
 def _instance_key(
@@ -355,6 +393,7 @@ class Container:
         "_externals",
         "_forbidden_rules",
         "_noscope_creators",
+        "_open_generic_cache",
         "_registrations",
         "_resolving_local",
         "_scope_creators",
@@ -420,6 +459,9 @@ class Container:
         # can evict them (mirrors the async stack / aclose()).
         self._sync_stack: ExitStack | None = None
         self._sync_resource_keys: set[Any] = set()
+        self._open_generic_cache: dict[
+            tuple[type | str, str | None], list[Registration]
+        ] = {}
 
     def __enter__(self) -> "Container":
         return self
@@ -440,6 +482,53 @@ class Container:
         self._noscope_creators.clear()
         self._scope_creators.clear()
         self._async_creators.clear()
+        self._open_generic_cache.clear()
+
+    def _lookup_registrations(
+        self, key: tuple[type | str, str | None]
+    ) -> list[Registration] | None:
+        """Return direct registrations for ``key``, falling back to open-generic
+        templates (e.g. ``Repository`` -> ``SqlRepository``) when ``key[0]`` is a
+        parameterized generic alias like ``Repository[User]``."""
+        regs = self._registrations.get(key)
+        if regs:
+            return regs
+        interface, name = key
+        origin = get_origin(interface)
+        if origin is None:
+            return None
+        cached = self._open_generic_cache.get(key)
+        if cached is not None:
+            return cached or None
+        origin_regs = self._registrations.get((origin, name))
+        if not origin_regs:
+            self._open_generic_cache[key] = []
+            return None
+        args = get_args(interface)
+        origin_params = getattr(origin, "__parameters__", ())
+        derived_list: list[Registration] = []
+        for base_reg in origin_regs:
+            tv_map: dict[Any, Any] = {}
+            if origin_params and len(origin_params) == len(args):
+                tv_map.update(zip(origin_params, args, strict=True))
+            if base_reg.implementation is not None:
+                impl_params = getattr(base_reg.implementation, "__parameters__", ())
+                if impl_params and len(impl_params) == len(args):
+                    tv_map.update(zip(impl_params, args, strict=True))
+            derived = Registration(
+                kind=base_reg.kind,
+                implementation=base_reg.implementation,
+                factory=base_reg.factory,
+                instance=base_reg.instance,
+                lifestyle=base_reg.lifestyle,
+                typevar_map=tv_map or None,
+            )
+            derived.is_resource = base_reg.is_resource
+            derived.is_sync_resource = base_reg.is_sync_resource
+            derived.is_async = base_reg.is_async
+            derived_list.append(derived)
+        self._open_generic_cache[key] = derived_list
+        return derived_list
 
     def _store_registration(
         self,
@@ -494,11 +583,13 @@ class Container:
         _ensure_valid_lifestyle(lifestyle)
         if implementation is None:
             implementation = interface
+        impl_cls, typevar_map = _unwrap_generic_class(implementation)
         key = (interface, name)
         registration = Registration(
             kind=RegistrationType.SERVICE,
-            implementation=implementation,
+            implementation=impl_cls,
             lifestyle=lifestyle,
+            typevar_map=typevar_map,
         )
         self._store_registration(
             key, registration, provides=provides, allow_multiple=allow_multiple
@@ -533,7 +624,7 @@ class Container:
 
     def add_instance(
         self,
-        interface: type,
+        interface: Any,
         instance: Any,
         name: str | None = None,
         *,
@@ -810,7 +901,7 @@ class Container:
         if self._trace_report is not None:
             return None
         creator: Callable[[Any], Any] | None = None
-        registrations = self._registrations.get((interface, None))
+        registrations = self._lookup_registrations((interface, None))
         if registrations:
             registration = registrations[0]
             self._get_fast_creator(registration, (interface, None))
@@ -837,7 +928,7 @@ class Container:
         if self._trace_report is not None:
             return None
         creator: Callable[[Any], Any] | None = None
-        registrations = self._registrations.get((interface, None))
+        registrations = self._lookup_registrations((interface, None))
         if registrations:
             registration = registrations[0]
             if registration.fast_creator_version != self._version:
@@ -848,7 +939,7 @@ class Container:
 
     def _resolve_slow(self, interface: type | str, name: str | None) -> Any:
         key = (interface, name)
-        registrations = self._registrations.get(key)
+        registrations = self._lookup_registrations(key)
         if registrations:
             registration = registrations[0]
             if registration.fast_creator_version != self._version:
@@ -1235,7 +1326,7 @@ class Container:
         self, interface: type | str, scope: Scope, name: str | None = None
     ) -> list[Any]:
         key = (interface, name)
-        registrations = self._registrations.get(key, [])
+        registrations = self._lookup_registrations(key) or []
         instances = []
         for registration in registrations:
             instance = self._get_instance_from_registration(registration, scope, key)
@@ -1246,7 +1337,7 @@ class Container:
         self, interface: type | str, scope: Scope, name: str | None = None
     ) -> Any:
         key = (interface, name)
-        registrations = self._registrations.get(key)
+        registrations = self._lookup_registrations(key)
         if not registrations:
             interface_name = _describe_service(interface)
             if name is not None:
@@ -1332,6 +1423,7 @@ class Container:
                 key,
                 [*path, key],
                 singleton_owner=next_singleton_owner,
+                typevar_map=registration.typevar_map,
             )
 
         if registration.kind == RegistrationType.FACTORY:
@@ -1350,6 +1442,7 @@ class Container:
                 key,
                 [*path, key],
                 singleton_owner=next_singleton_owner,
+                typevar_map=registration.typevar_map,
             )
 
         return [
@@ -1368,6 +1461,7 @@ class Container:
         source_key: tuple[type | str, str | None],
         path: list[tuple[type | str, str | None]],
         singleton_owner: tuple[type | str, str | None] | None = None,
+        typevar_map: dict[Any, Any] | None = None,
     ) -> list[ValidationError]:
         errors: list[ValidationError] = []
         constructor = cls.__init__  # type: ignore[misc]
@@ -1379,6 +1473,7 @@ class Container:
                     path,
                     skip_self=True,
                     singleton_owner=singleton_owner,
+                    typevar_map=typevar_map,
                 )
             )
 
@@ -1408,6 +1503,10 @@ class Container:
                     )
                 )
                 continue
+            if typevar_map:
+                dependency_type = _substitute_typevars(dependency_type, typevar_map)
+            if _has_typevar(dependency_type):
+                continue
             errors.extend(
                 self._validate_dependency(
                     dependency_type,
@@ -1426,6 +1525,7 @@ class Container:
         path: list[tuple[type | str, str | None]],
         skip_self: bool = False,
         singleton_owner: tuple[type | str, str | None] | None = None,
+        typevar_map: dict[Any, Any] | None = None,
     ) -> list[ValidationError]:
         errors: list[ValidationError] = []
         try:
@@ -1466,6 +1566,10 @@ class Container:
                 raw_dependency_key = self._get_validation_key(param.annotation)
                 if raw_dependency_key in self._registrations:
                     dependency_type = param.annotation
+            if typevar_map:
+                dependency_type = _substitute_typevars(dependency_type, typevar_map)
+            if _has_typevar(dependency_type):
+                continue
             errors.extend(
                 self._validate_dependency(
                     dependency_type,
@@ -1493,12 +1597,24 @@ class Container:
 
         base_key = self._get_validation_key(dependency_type, dep_name)
         dependency_key = (base_key[0], dep_name)
-        registrations = self._registrations.get(dependency_key, [])
+        registrations = self._lookup_registrations(dependency_key) or []
         if not registrations:
             collection_key = self._resolve_collection_key(dependency_type, dep_name)
             if collection_key is not None:
                 dependency_key = collection_key
                 registrations = self._registrations.get(collection_key, [])
+        if not registrations:
+            lazy = _extract_lazy_factory(dependency_type)
+            if lazy is not None:
+                target_type, _is_async = lazy
+                return self._validate_dependency(
+                    target_type,
+                    source_key,
+                    path,
+                    dependency_name,
+                    has_default=has_default or is_optional,
+                    singleton_owner=singleton_owner,
+                )
         if not registrations:
             if is_optional or has_default:
                 return []
@@ -1558,6 +1674,68 @@ class Container:
             if self._registrations.get(elem_key):
                 return elem_key
         return None
+
+    def _make_lazy_factory_callable(
+        self,
+        dependency_type: Any,
+        outer_name: str | None,
+        scope: Scope | AsyncScope,
+    ) -> Callable[[], Any] | None:
+        """Synthesize a zero-arg callable for ``Callable[[], T]`` or
+        ``Callable[[], Awaitable[T]]`` when ``T`` is registered."""
+        lazy = _extract_lazy_factory(dependency_type)
+        if lazy is None:
+            return None
+        target_type, is_async = lazy
+        target_norm, target_optional, target_name = _normalize_dependency_type(
+            target_type
+        )
+        dep_name = target_name if target_name is not None else outer_name
+        target_key: tuple[type | str, str | None] = (target_norm, dep_name)
+        target_regs = self._lookup_registrations(target_key)
+        if not target_regs and isinstance(target_norm, str):
+            canonical = self._get_validation_key(target_norm, dep_name)
+            if canonical[0] is not target_norm:
+                target_norm = canonical[0]
+                target_key = (target_norm, dep_name)
+                target_regs = self._lookup_registrations(target_key)
+        if not target_regs and not target_optional:
+            return None
+
+        if is_async:
+            if isinstance(scope, AsyncScope):
+                async_scope = scope
+
+                async def _lazy_async_in_scope() -> Any:
+                    if target_optional and not self._lookup_registrations(
+                        (target_norm, dep_name)
+                    ):
+                        return None
+                    return await self._aresolve_one(
+                        target_norm, async_scope, dep_name, set()
+                    )
+
+                return _lazy_async_in_scope
+
+            async def _lazy_async_top() -> Any:
+                if target_optional and not self._lookup_registrations(
+                    (target_norm, dep_name)
+                ):
+                    return None
+                return await self.aresolve(target_norm, dep_name)
+
+            return _lazy_async_top
+
+        sync_scope = scope
+
+        def _lazy_sync() -> Any:
+            if target_optional and not self._lookup_registrations(
+                (target_norm, dep_name)
+            ):
+                return None
+            return self._resolve_one(target_norm, cast(Scope, sync_scope), dep_name)
+
+        return _lazy_sync
 
     @staticmethod
     def _describe_path(path: list[tuple[type | str, str | None]], leaf: str) -> str:
@@ -1708,7 +1886,7 @@ class Container:
                 dependency_key = dependency_plan.dependency_key
                 if dependency_key is None:
                     raise _NotFlat
-                dependency_regs = self._registrations.get(dependency_key)
+                dependency_regs = self._lookup_registrations(dependency_key)
                 if not dependency_regs:
                     if dependency_plan.has_default:
                         child_exprs.append(bind(dependency_plan.default, "d"))
@@ -1746,7 +1924,7 @@ class Container:
         if cached is not _MISSING:
             return cached  # type: ignore[return-value]
         reg_key = (interface, name)
-        registrations = self._registrations.get(reg_key)
+        registrations = self._lookup_registrations(reg_key)
         result: tuple[Callable[[Any], Any], bool] | None = None
         if registrations:
             result = self._build_async_flat_creator(registrations[0], reg_key)
@@ -1879,7 +2057,7 @@ class Container:
                     dependency_key = dependency_plan.dependency_key
                     if dependency_key is None:
                         raise _NotFlat
-                    dependency_regs = self._registrations.get(dependency_key)
+                    dependency_regs = self._lookup_registrations(dependency_key)
                     if not dependency_regs:
                         if dependency_plan.has_default:
                             child_exprs.append(bind(dependency_plan.default, "d"))
@@ -1943,7 +2121,7 @@ class Container:
                 if dependency_key is None:
                     return None
 
-                registrations = self._registrations.get(dependency_key)
+                registrations = self._lookup_registrations(dependency_key)
                 if not registrations:
                     if dependency_plan.has_default:
                         dependency_creators.append(
@@ -2177,9 +2355,19 @@ class Container:
         dependencies: tuple[_DependencyPlan, ...] = ()
         if constructor is not object.__init__:
             dependencies = _get_callable_plan(constructor, skip_self=True).dependencies
+        property_dependencies = _cached_property_dependencies(cast(Any, cls))
+        if registration.typevar_map:
+            tv_map = registration.typevar_map
+            dependencies = tuple(
+                _substitute_dependency_plan(dep, tv_map) for dep in dependencies
+            )
+            property_dependencies = tuple(
+                _substitute_dependency_plan(dep, tv_map)
+                for dep in property_dependencies
+            )
         plan = _ServicePlan(
             dependencies=dependencies,
-            property_dependencies=_cached_property_dependencies(cast(Any, cls)),
+            property_dependencies=property_dependencies,
         )
         registration.plan = plan
         return plan
@@ -2192,7 +2380,13 @@ class Container:
         if factory is None:
             raise ValueError("Factory cannot be None for factory registration.")
 
-        plan = _FactoryPlan(dependencies=_get_callable_plan(factory).dependencies)
+        dependencies = _get_callable_plan(factory).dependencies
+        if registration.typevar_map:
+            tv_map = registration.typevar_map
+            dependencies = tuple(
+                _substitute_dependency_plan(dep, tv_map) for dep in dependencies
+            )
+        plan = _FactoryPlan(dependencies=dependencies)
         registration.plan = plan
         return plan
 
@@ -2224,7 +2418,7 @@ class Container:
         dependency_key = dependency_plan.dependency_key
         registrations = None
         if dependency_key is not None:
-            registrations = self._registrations.get(dependency_key)
+            registrations = self._lookup_registrations(dependency_key)
             if not registrations and isinstance(dependency_key[0], str):
                 # A string annotation (e.g. an unresolved forward reference under
                 # `from __future__ import annotations`) resolves by matching a
@@ -2235,7 +2429,7 @@ class Container:
                 )
                 if canonical[0] is not dependency_key[0]:
                     dependency_key = (canonical[0], dependency_key[1])
-                    registrations = self._registrations.get(dependency_key)
+                    registrations = self._lookup_registrations(dependency_key)
         if not registrations:
             collection_key = self._resolve_collection_key(
                 dependency_type,
@@ -2247,6 +2441,13 @@ class Container:
                     self._get_instance_from_registration(reg, scope, collection_key)
                     for reg in elem_regs
                 ]
+            lazy_fn = self._make_lazy_factory_callable(
+                dependency_type,
+                dependency_key[1] if dependency_key is not None else None,
+                scope,
+            )
+            if lazy_fn is not None:
+                return lazy_fn
         if registrations:
             registration = registrations[0]
             assert dependency_key is not None  # implied by a found registration
@@ -2430,7 +2631,7 @@ class Container:
         resolving: set[Any],
     ) -> Any:
         key = (interface, name)
-        registrations = self._registrations.get(key)
+        registrations = self._lookup_registrations(key)
         if not registrations:
             interface_name = _describe_service(interface)
             if name is not None:
@@ -2712,11 +2913,11 @@ class Container:
         dependency_key = dependency_plan.dependency_key
         registrations = None
         if dependency_key is not None:
-            registrations = self._registrations.get(dependency_key)
+            registrations = self._lookup_registrations(dependency_key)
             if not registrations and isinstance(dependency_type, str):
                 fallback = self._get_validation_key(dependency_type, dependency_key[1])
                 dependency_key = (fallback[0], dependency_key[1])
-                registrations = self._registrations.get(dependency_key)
+                registrations = self._lookup_registrations(dependency_key)
         if not registrations:
             collection_key = self._resolve_collection_key(
                 dependency_type,
@@ -2730,6 +2931,13 @@ class Container:
                     )
                     for reg in elem_regs
                 ]
+            lazy_fn = self._make_lazy_factory_callable(
+                dependency_type,
+                dependency_key[1] if dependency_key is not None else None,
+                scope,
+            )
+            if lazy_fn is not None:
+                return lazy_fn
         if registrations and dependency_key is not None:
             return await self._aget_instance_from_registration(
                 registrations[0], scope, dependency_key, resolving
@@ -2867,6 +3075,7 @@ class Container:
         if (
             implementation is not None
             and not isinstance(implementation, type)
+            and not isinstance(get_origin(implementation), type)
             and callable(implementation)
         ):
             self.register_factory(
