@@ -87,3 +87,24 @@ def test_missing_container_setting_raises():
     settings.INJEX_CONTAINER = None
     with pytest.raises(ImproperlyConfigured):
         InjexMiddleware(lambda request: HttpResponse("ok"))
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.django import inject
+
+    class CurrentUser:
+        def __init__(self, request: HttpRequest) -> None:
+            self.user = request.headers.get("X-User", "anon")
+
+    container = Container()
+    container.add_context(HttpRequest)
+    container.add_transient(CurrentUser)
+
+    @inject
+    def view(request: HttpRequest, user: Injected[CurrentUser]) -> HttpResponse:
+        del request
+        return HttpResponse(user.user)
+
+    assert _run(container, view, X_USER="ada").content == b"ada"
+    assert _run(container, view).content == b"anon"

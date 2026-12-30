@@ -74,3 +74,31 @@ def test_scoped_resource_finalized_after_response():
 
     asyncio.run(go())
     assert events == ["open", "view", "close"]
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.quart import inject
+
+    class CurrentUser:
+        def __init__(self, request: Request) -> None:
+            self.user = request.headers.get("X-User", "anon")
+
+    container = Container()
+    container.add_context(Request)
+    container.add_transient(CurrentUser)
+
+    app = _app(container)
+
+    @app.get("/me")
+    @inject
+    async def me(user: Injected[CurrentUser]) -> str:
+        return user.user
+
+    async def go() -> tuple[str, str]:
+        client = app.test_client()
+        r1 = await client.get("/me", headers={"X-User": "ada"})
+        r2 = await client.get("/me", headers={"X-User": "bob"})
+        return (await r1.get_data()).decode(), (await r2.get_data()).decode()
+
+    assert asyncio.run(go()) == ("ada", "bob")

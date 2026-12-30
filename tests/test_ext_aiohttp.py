@@ -71,3 +71,30 @@ def test_scoped_resource_finalized_after_response():
 
     asyncio.run(_fetch(container, [web.get("/", view)], "/"))
     assert events == ["open", "view", "close"]
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.aiohttp import inject
+
+    class CurrentUser:
+        def __init__(self, request: web.Request) -> None:
+            self.user = request.headers.get("X-User", "anon")
+
+    container = Container()
+    container.add_context(web.Request)
+    container.add_transient(CurrentUser)
+
+    @inject
+    async def me(request: web.Request, user: Injected[CurrentUser]) -> web.Response:
+        del request
+        return web.Response(text=user.user)
+
+    async def go() -> tuple[str, str]:
+        with_header = await _fetch(
+            container, [web.get("/me", me)], "/me", **{"X-User": "ada"}
+        )
+        without = await _fetch(container, [web.get("/me", me)], "/me")
+        return with_header, without
+
+    assert asyncio.run(go()) == ("ada", "anon")
