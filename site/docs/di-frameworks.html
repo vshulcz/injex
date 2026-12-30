@@ -75,15 +75,19 @@
             registrations and inject them with <code>Annotated[T, Named(...)]</code>.</li>
         </ul>
         <p>Things people assume Injex can't do, but it can: it manages async and sync
-          resource lifecycles via unified <code>scope()</code>, supports
+          resource lifecycles via unified and nested <code>scope()</code> with
+          resilient LIFO teardown (<code>ExceptionGroup</code> on 3.11+), supports
           <code>Module(name=...)</code> composition, <code>provides=[...]</code>,
-          and automatic <code>list[T]</code> / <code>Sequence[T]</code> collection
-          injection, injects into FastAPI routes without decorators via
-          <code>Injected[T]</code> (<a href="./fastapi-depends.html"><code>injex.ext.fastapi</code></a>),
-          enforces CI graph contracts (<code>injex check / graph / explain / diff</code>,
-          <code>forbid_dependency()</code>), isolates external I/O in tests
-          (<code>mark_external()</code> + <code>isolated()</code> + pytest plugin),
-          and profiles startup with <code>container.trace()</code>.</p>
+          closed and open parameterized <code>Generic[T]</code>, <code>NewType</code>,
+          lazy <code>Callable[[], T]</code> factories, and automatic
+          <code>list[T]</code> / <code>Sequence[T]</code> collection injection,
+          injects <code>Injected[T]</code> across FastAPI (<a href="./fastapi-depends.html"><code>injex.ext.fastapi</code></a>),
+          Starlette, Litestar, Flask, Quart, Sanic, aiohttp, Django, CLIs, and task
+          runners, enforces CI graph and route contracts
+          (<code>injex check --routes ... / graph / explain / diff</code>,
+          <code>forbid_dependency()</code>, pre-commit hook), isolates external I/O
+          in tests (<code>mark_external()</code> + <code>isolated()</code> + pytest
+          plugin), and profiles startup with <code>container.trace()</code>.</p>
         <p>For the general manual-vs-framework-vs-Injex decision, see the
           <a href="./comparison.html">comparison guide</a>.</p>
 

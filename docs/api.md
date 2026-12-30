@@ -37,7 +37,10 @@ If `implementation` is omitted, Injex uses `interface` as the concrete class.
 `add_singleton`, `add_scoped`, and `add_transient` also accept callable
 factories directly (positionally or via `factory=`), and `add_singleton` accepts
 `instance=`. Passing `provides=[InterfaceA, InterfaceB]` binds multiple
-interfaces to the same underlying registration. A generator factory
+interfaces to the same underlying registration. Parameterized `Generic[T]`
+types (both closed bindings like `Repository[User]` and open bindings like
+`Repository` with `TypeVar` substitution) and `typing.NewType` aliases are
+supported as distinct keys. A generator factory
 (`def f(...): ...; yield x; cleanup()`, or `async def`) is treated as a resource
 with teardown.
 
@@ -47,6 +50,9 @@ with teardown.
 - `resolve_all(interface, name=None)` returns all matching registrations
   (constructors can also annotate `list[T]` or `Sequence[T]` for automatic
   collection injection).
+- Lazy factories: annotating a parameter as `Callable[[], T]` (or
+  `Callable[[], Awaitable[T]]` on async paths) injects a zero-arg callable that
+  resolves `T` on demand instead of eagerly during construction.
 - `call(func, **overrides)` calls `func`, injecting its annotated parameters;
   values in `overrides` are passed as-is (a request, parsed args, a message).
   `acall(...)` is the async counterpart.
@@ -73,11 +79,17 @@ resolved without an override.
 
 ### Validation, graph inspection, and tracing
 
-- `validate(roots=None)` returns a list of `ValidationError` objects (checks
-  missing registrations, missing annotations, cycles, captive dependencies, and
-  `forbid_dependency()` rules without constructing services).
-- `assert_valid(roots=None)` raises `ContainerValidationException` (with `Path:`
-  and `Hint:` lines) if validation fails.
+- `validate(roots=None, entrypoints=None)` returns a list of `ValidationError`
+  objects (checks missing registrations, missing annotations, cycles, captive
+  dependencies, `forbid_dependency()` rules, and any `entrypoints` without
+  constructing services).
+- `validate_entrypoints(*targets)` inspects callables, FastAPI/Starlette/
+  Litestar/Flask/Quart/Sanic/aiohttp apps, or modules containing `@inject` /
+  `Injected[T]` / `Provide(T)` parameters and returns `ValidationError` items
+  for unregistered dependencies or missing annotations.
+- `assert_valid(roots=None, entrypoints=None)` raises
+  `ContainerValidationException` (with `Path:` and `Hint:` lines) if validation
+  fails.
 - `forbid_dependency(source, target, *, reason=None)` registers an architecture
   boundary rule checked by `validate()` (also available on `Module`).
 - `graph(fmt="text" | "mermaid" | "dot" | "json")` renders or serializes the
@@ -96,17 +108,23 @@ as the root container:
 - `resolve(interface, name=None)`
 - `resolve_all(interface, name=None)`
 - `await aresolve(interface, name=None)`
+- `await aresolve_all(interface, name=None)`
+- `scope(context=None)` / `create_scope(context=None)` / `ascope(context=None)`
+  opens a nested child scope that inherits parent context values, caches its
+  own scoped instances, and tears down its own resources independently on exit.
 
 Use a scope for request, message, job, or command lifetimes. A scope is meant to
 be owned by one request/task — create one per request rather than sharing a
 single scope across threads. The container itself is thread-safe to resolve from;
 singletons are built once even under concurrent first resolves.
 
-A generator factory is a resource: scoped/transient resources are finalized when
-their scope exits (`with container.scope() as scope:` or
+A generator factory is a resource: scoped/transient resources are finalized in
+LIFO order when their scope exits (`with container.scope() as scope:` or
 `async with container.scope() as scope:`); singleton resources when
 `container.close()` / `await container.aclose()` is called (the container is
-also a context manager).
+also a context manager). Teardown is resilient: if one resource fails to close,
+all remaining resources still close, and multiple teardown errors are raised as
+an `ExceptionGroup` on Python 3.11+.
 
 ## Async
 
@@ -148,11 +166,14 @@ Importable from `injex`:
   arq, taskiq, RQ, dramatiq, aiogram, and FastStream handlers.
 - `injex.ext.pytest`: auto-registered pytest plugin providing `injex_scope`,
   `injex_isolated`, and `@pytest.mark.injex_override(...)`.
-- Web middleware adapters: `injex.ext.django`, `injex.ext.starlette`,
-  `injex.ext.litestar`, `injex.ext.flask`, `injex.ext.aiohttp`,
-  `injex.ext.quart`, and `injex.ext.sanic`.
-- CLI tool: `python -m injex` / `injex` with `check`, `graph`, `explain`, and
-  `diff` subcommands (see [validation](./validation.md)).
+- Web adapters with per-request scopes and `@inject` for `Injected[T]`
+  parameters: `injex.ext.django`, `injex.ext.starlette`, `injex.ext.litestar`,
+  `injex.ext.flask`, `injex.ext.aiohttp`, `injex.ext.quart`, and
+  `injex.ext.sanic`.
+- CLI tool and pre-commit hook: `python -m injex` / `injex` with `check`
+  (including `--routes module:app`), `graph`, `explain`, and `diff` subcommands
+  (see [validation](./validation.md)). `.pre-commit-hooks.yaml` exposes an
+  `injex-check` hook.
 
 ## Exceptions
 

@@ -21,12 +21,16 @@ Pick another tool when you need one of these:
   `@service` / `@inject_from_container` directly on application classes.
 
 Things Injex *does* handle well: zero imports of `injex` in domain classes,
-decorator-free FastAPI injection (`Injected[T]` with startup validation),
-automatic `list[T]` / `Sequence[T]` multi-binding collections, CI graph contracts
-(`injex check --forbid ... --snapshot ...`, `injex diff`, `injex explain`),
-`isolated()` / `mark_external()` + built-in pytest plugin to block unmocked
-external I/O in tests, opt-in `container.trace()` profiling with zero disabled
-overhead, and sync/async generator resources with exception-aware teardown.
+unified `Injected[T]` injection across FastAPI, Starlette, Litestar, Flask,
+Quart, Sanic, aiohttp, Django, CLIs, and task runners, parameterized
+`Generic[T]` (closed and open), `NewType`, and lazy `Callable[[], T]`
+factories, automatic `list[T]` / `Sequence[T]` multi-binding collections,
+nested scopes (`scope.scope(context={...})`), CI graph and route contracts
+(`injex check --routes ... --forbid ... --snapshot ...`, `injex diff`,
+`injex explain`, pre-commit hook), `isolated()` / `mark_external()` + built-in
+pytest plugin to block unmocked external I/O in tests, opt-in
+`container.trace()` profiling with zero disabled overhead, and sync/async
+generator resources with resilient LIFO teardown (`ExceptionGroup` on 3.11+).
 
 ## Dependency Injector
 

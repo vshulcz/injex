@@ -99,10 +99,11 @@ errors = container.validate()       # list of problems, nothing constructed
 container.assert_valid()            # or raise with Path + Hint
 ```
 
-Run the same checks in CI, no test harness needed:
+Run the same checks in CI (including route handlers and pre-commit), no test harness needed:
 
 ```bash
 injex check myapp.bootstrap:container \
+  --routes myapp.api:app \
   --forbid myapp.domain:myapp.infra \
   --snapshot graph.snapshot.json \
   --root myapp.api:CheckoutController
@@ -190,11 +191,11 @@ def register(email: str, use_case: RegisterUser = Inject()):
     use_case.execute(email)
 ```
 
-**More frameworks** — `injex.ext` ships a one-line, per-request scope for Django,
-Starlette, Litestar, Flask, aiohttp, Sanic, and Quart, plus `inject` / `ainject`
-decorators for task and handler runners (Celery, arq, taskiq, RQ, dramatiq,
-aiogram, FastStream). The request is put in the scope's context, so a service can
-take it directly:
+**More frameworks** — `injex.ext` ships a one-line, per-request scope and `@inject`
+for `Injected[T]` parameters across Django, Starlette, Litestar, Flask, aiohttp,
+Sanic, and Quart, plus `inject` / `ainject` decorators for task and handler
+runners (Celery, arq, taskiq, RQ, dramatiq, aiogram, FastStream). The request is
+put in the scope's context, so a service can take it directly:
 
 ```python
 container.add_context(Request)  # provided per scope, not constructed
@@ -269,9 +270,13 @@ with container.trace() as report:
 print(report.summary())
 ```
 
-Resources are finalized LIFO via the standard library's `AsyncExitStack` (still
-zero runtime deps). The sync `resolve()` raises `AsyncResolutionRequiredException`
-if the graph needs async work, so you never silently get an un-awaited object. See
+Resources are finalized in strict LIFO order (still zero runtime deps): even if
+one finalizer raises, all remaining resources still close (multiple teardown
+errors raise `ExceptionGroup` on Python 3.11+). Child scopes inherit parent
+context and tear down before the parent via `scope.scope(context={...})` /
+`async_scope.ascope(context={...})`. The sync `resolve()` raises
+`AsyncResolutionRequiredException` if the graph needs async work, so you never
+silently get an un-awaited object. See
 [async resolution](https://github.com/vshulcz/injex/blob/main/docs/async.md) and the
 [FastAPI example](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py).
 
@@ -355,15 +360,15 @@ with the modern full-featured ones — **dishka** and **Wireup** — see
 
 | Method | Use when |
 | --- | --- |
-| `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, or pre-built instance (with optional multi-interface `provides` and `allow_multiple=True`). |
+| `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, pre-built instance, closed/open `Generic[T]`, or `NewType` (with optional multi-interface `provides` and `allow_multiple=True`). |
 | `Module("name")` + `container.include(*mods)` | Split large graphs into reusable modules without shared runtime state. |
 | `add_context(T)` | `T` is supplied per scope via `scope(context={T: value})` (e.g. the request). |
 | `scan(module)` | Register every `@injectable` class in a module. |
-| `resolve(T)` / `resolve_all(T)` | Resolve one, or all unnamed implementations (also auto-injected for `list[T]` / `Sequence[T]`). |
+| `resolve(T)` / `resolve_all(T)` | Resolve one, or all implementations (also auto-injected for `list[T]`, `Sequence[T]`, and lazy `Callable[[], T]` / `Callable[[], Awaitable[T]]`). |
 | `call(fn, **overrides)` | Invoke a function with its dependencies injected. |
-| `scope()` / `create_scope()` / `ascope()` | Start a request/job lifetime (`with` or `async with` finalizes scoped resources). |
+| `scope()` / `create_scope()` / `ascope()` | Start a request/job lifetime (supports nested `scope.scope(context={...})` / `ascope.ascope(...)` and resilient LIFO teardown). |
 | `override(T, target)` / `isolated(container)` | Swap dependencies in tests and fail fast on unmocked `mark_external()` services. |
-| `validate()` / `assert_valid()` / `forbid_dependency()` | Check wiring and layer boundaries before startup (also `injex check`, `injex diff`, `injex explain`). |
+| `validate()` / `validate_entrypoints()` / `assert_valid()` / `forbid_dependency()` | Check wiring, route/CLI/task entrypoints, and layer boundaries before startup (`injex check --routes`, `injex diff`, `injex explain`). |
 | `graph(fmt="text")` / `explain(T)` | Render the wiring as `text`, `json`, `mermaid`, or `dot`, or inspect one service tree. |
 | `trace()` | Opt-in resolution timing tree (`TraceReport`) with zero overhead when inactive. |
 | `aresolve(T)` / `acall(fn)` / `aclose()` / `close()` | Async equivalents and shutdown finalization for singleton resources. |
