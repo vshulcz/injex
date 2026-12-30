@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "injex"
 version = "1.12.0"
 authors = [{name = "vshulcz", email = "vshulcz@gmail.com"}]
-description = "Tiny typed dependency injection container for Python"
+description = "Fast, zero-dependency typed dependency injection container for Python"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
