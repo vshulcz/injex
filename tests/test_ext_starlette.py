@@ -100,3 +100,25 @@ def test_streaming_response_keeps_scope_open_until_last_chunk():
         resp = client.get("/stream")
         assert resp.text == "ab"
     assert events == ["open", "chunk1:False", "chunk2:False", "close"]
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.starlette import inject
+
+    class CurrentUser:
+        def __init__(self, request: Request) -> None:
+            self.user = request.headers.get("x-user", "anon")
+
+    container = Container()
+    container.add_context(Request)
+    container.add_transient(CurrentUser)
+
+    @inject
+    async def me(request: Request, user: Injected[CurrentUser]) -> PlainTextResponse:
+        del request
+        return PlainTextResponse(user.user)
+
+    with _client(container, [Route("/me", me)]) as client:
+        assert client.get("/me", headers={"x-user": "ada"}).text == "ada"
+        assert client.get("/me").text == "anon"

@@ -73,3 +73,29 @@ def test_scoped_resource_finalized_after_response():
 
     app.test_client.get("/")
     assert events == ["open", "view", "close"]
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.sanic import inject
+
+    class CurrentUser:
+        def __init__(self, request: Request) -> None:
+            self.user = request.headers.get("X-User", "anon")
+
+    container = Container()
+    container.add_context(Request)
+    container.add_transient(CurrentUser)
+
+    app = _app(container)
+
+    @app.get("/me")
+    @inject
+    async def me(request: Request, user: Injected[CurrentUser]):
+        del request
+        return json({"user": user.user})
+
+    _, r1 = app.test_client.get("/me", headers={"X-User": "ada"})
+    _, r2 = app.test_client.get("/me", headers={"X-User": "bob"})
+    assert r1.json["user"] == "ada"
+    assert r2.json["user"] == "bob"

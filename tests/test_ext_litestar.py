@@ -66,3 +66,25 @@ def test_scoped_resource_finalized_after_response():
     with _client(container, [view]) as client:
         client.get("/")
     assert events == ["open", "view", "close"]
+
+
+def test_inject_decorator_resolves_injected_param_without_request_arg():
+    from injex import Injected
+    from injex.ext.litestar import inject
+
+    class CurrentUser:
+        def __init__(self, request: Request) -> None:
+            self.user = request.headers.get("x-user", "anon")
+
+    container = Container()
+    container.add_context(Request)
+    container.add_transient(CurrentUser)
+
+    @get("/me")
+    @inject
+    async def me(user: Injected[CurrentUser]) -> str:
+        return user.user
+
+    with _client(container, [me]) as client:
+        assert client.get("/me", headers={"x-user": "ada"}).text == "ada"
+        assert client.get("/me").text == "anon"

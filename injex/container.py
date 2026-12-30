@@ -262,6 +262,20 @@ class Scope:
             return await acreator[0](self)
         return await container._aresolve_one(interface, self, name, set())  # type: ignore[arg-type]
 
+    @overload
+    async def aresolve_all(
+        self, interface: type[T], name: str | None = None
+    ) -> list[T]: ...
+    @overload
+    async def aresolve_all(
+        self, interface: str, name: str | None = None
+    ) -> list[Any]: ...
+    async def aresolve_all(
+        self, interface: type | str, name: str | None = None
+    ) -> list[Any]:
+        """Resolve all implementations registered for a type asynchronously."""
+        return await self.container._aresolve_all(interface, self, name, set())  # type: ignore[arg-type]
+
 
 class AsyncScope:
     """Async resolution scope. Async resources opened inside it are finalized
@@ -316,6 +330,20 @@ class AsyncScope:
         if acreator is not None:
             return await acreator[0](self)
         return await container._aresolve_one(interface, self, name, set())
+
+    @overload
+    async def aresolve_all(
+        self, interface: type[T], name: str | None = None
+    ) -> list[T]: ...
+    @overload
+    async def aresolve_all(
+        self, interface: str, name: str | None = None
+    ) -> list[Any]: ...
+    async def aresolve_all(
+        self, interface: type | str, name: str | None = None
+    ) -> list[Any]:
+        """Resolve all implementations registered for a type asynchronously."""
+        return await self.container._aresolve_all(interface, self, name, set())
 
 
 class Container:
@@ -2411,6 +2439,22 @@ class Container:
         return await self._aget_instance_from_registration(
             registrations[0], scope, key, resolving
         )
+
+    async def _aresolve_all(
+        self,
+        interface: type | str,
+        scope: AsyncScope,
+        name: str | None,
+        resolving: set[Any],
+    ) -> list[Any]:
+        key = (interface, name)
+        registrations = self._registrations.get(key)
+        if not registrations:
+            return []
+        return [
+            await self._aget_instance_from_registration(reg, scope, key, resolving)
+            for reg in registrations
+        ]
 
     async def _traced_aget_instance(
         self,
