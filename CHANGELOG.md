@@ -7,6 +7,8 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
 ### Added
 
 - Entrypoint and route validation: `Container.validate_entrypoints(*targets)`,
