@@ -1,10 +1,11 @@
 import asyncio
+import builtins
 import difflib
 import inspect
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import AsyncExitStack, ExitStack, asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import (
     Any,
     TypeVar,
@@ -189,6 +190,105 @@ class _NotFlat(Exception):
     """Raised internally when a graph cannot be compiled to a flat creator."""
 
 
+def _raise_teardown_errors(errors: list[BaseException]) -> None:
+    if not errors:
+        return
+    if len(errors) == 1:
+        raise errors[0]
+    exc_group_cls: Any = getattr(builtins, "ExceptionGroup", None)
+    base_exc_group_cls: Any = getattr(builtins, "BaseExceptionGroup", None)
+    if exc_group_cls is not None and all(isinstance(err, Exception) for err in errors):
+        raise exc_group_cls("Multiple errors during resource teardown", errors)
+    if base_exc_group_cls is not None:
+        raise base_exc_group_cls("Multiple errors during resource teardown", errors)
+    raise errors[-1] from errors[0]
+
+
+class _ResilientSyncStack:
+    """LIFO sync context stack that finalizes every resource even if one raises."""
+
+    __slots__ = ("_cms",)
+
+    def __init__(self) -> None:
+        self._cms: list[Any] = []
+
+    def enter_context(self, cm: Any) -> Any:
+        result = cm.__enter__()
+        self._cms.append(cm)
+        return result
+
+    def _exit_collecting(
+        self, exc_type: Any, exc: Any, traceback: Any
+    ) -> tuple[bool, list[BaseException]]:
+        errors: list[BaseException] = []
+        suppressed = False
+        cur_type, cur_exc, cur_tb = exc_type, exc, traceback
+        while self._cms:
+            cm = self._cms.pop()
+            try:
+                if cm.__exit__(cur_type, cur_exc, cur_tb):
+                    suppressed = True
+                    cur_type = cur_exc = cur_tb = None
+            except BaseException as err:
+                errors.append(err)
+        return suppressed, errors
+
+    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
+        suppressed, errors = self._exit_collecting(exc_type, exc, traceback)
+        _raise_teardown_errors(errors)
+        return suppressed or None
+
+    def close(self) -> None:
+        self.__exit__(None, None, None)
+
+
+class _ResilientAsyncStack:
+    """LIFO async/sync stack that finalizes every resource even if one raises."""
+
+    __slots__ = ("_entries",)
+
+    def __init__(self) -> None:
+        self._entries: list[tuple[bool, Any]] = []
+
+    def enter_context(self, cm: Any) -> Any:
+        result = cm.__enter__()
+        self._entries.append((False, cm))
+        return result
+
+    async def enter_async_context(self, cm: Any) -> Any:
+        result = await cm.__aenter__()
+        self._entries.append((True, cm))
+        return result
+
+    async def _aexit_collecting(
+        self, exc_type: Any, exc: Any, traceback: Any
+    ) -> tuple[bool, list[BaseException]]:
+        errors: list[BaseException] = []
+        suppressed = False
+        cur_type, cur_exc, cur_tb = exc_type, exc, traceback
+        while self._entries:
+            is_async, cm = self._entries.pop()
+            try:
+                if is_async:
+                    did_suppress = await cm.__aexit__(cur_type, cur_exc, cur_tb)
+                else:
+                    did_suppress = cm.__exit__(cur_type, cur_exc, cur_tb)
+                if did_suppress:
+                    suppressed = True
+                    cur_type = cur_exc = cur_tb = None
+            except BaseException as err:
+                errors.append(err)
+        return suppressed, errors
+
+    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
+        suppressed, errors = await self._aexit_collecting(exc_type, exc, traceback)
+        _raise_teardown_errors(errors)
+        return suppressed or None
+
+    async def aclose(self) -> None:
+        await self.__aexit__(None, None, None)
+
+
 class Scope:
     __slots__ = (
         "_async_stack",
@@ -205,9 +305,9 @@ class Scope:
         # dependencies registered with add_context().
         self._context: dict[Any, Any] = context or {}
         # Created lazily so a scope that opens no resources (the common request
-        # scope) pays nothing for the ExitStack / AsyncExitStack.
-        self._stack: ExitStack | None = None
-        self._async_stack: AsyncExitStack | None = None
+        # scope) pays nothing for the teardown stacks.
+        self._stack: _ResilientSyncStack | None = None
+        self._async_stack: _ResilientAsyncStack | None = None
 
     def __enter__(self) -> "Scope":
         return self
@@ -227,25 +327,54 @@ class Scope:
 
     async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
         try:
-            suppressed: bool | None = None
+            suppressed = False
+            errors: list[BaseException] = []
             if self._async_stack is not None:
-                suppressed = await self._async_stack.__aexit__(exc_type, exc, traceback)
+                (
+                    async_suppressed,
+                    async_errors,
+                ) = await self._async_stack._aexit_collecting(exc_type, exc, traceback)
+                suppressed = suppressed or async_suppressed
+                errors.extend(async_errors)
             if self._stack is not None:
-                sync_suppressed = self._stack.__exit__(exc_type, exc, traceback)
-                suppressed = bool(suppressed) or bool(sync_suppressed)
-            return suppressed
+                sync_suppressed, sync_errors = self._stack._exit_collecting(
+                    exc_type, exc, traceback
+                )
+                suppressed = suppressed or sync_suppressed
+                errors.extend(sync_errors)
+            _raise_teardown_errors(errors)
+            return suppressed or None
         finally:
             self._scoped_instances.clear()
 
-    def _ensure_stack(self) -> ExitStack:
+    def _ensure_stack(self) -> _ResilientSyncStack:
         if self._stack is None:
-            self._stack = ExitStack()
+            self._stack = _ResilientSyncStack()
         return self._stack
 
-    def _ensure_async_stack(self) -> AsyncExitStack:
+    def _ensure_async_stack(self) -> _ResilientAsyncStack:
         if self._async_stack is None:
-            self._async_stack = AsyncExitStack()
+            self._async_stack = _ResilientAsyncStack()
         return self._async_stack
+
+    def scope(self, context: dict[Any, Any] | None = None) -> "Scope":
+        """Open a nested child scope inheriting this scope's context values.
+
+        Values in ``context`` override parent keys for the child scope without
+        mutating the parent. Scoped services and resources in the child are
+        isolated and finalized when the child exits.
+        """
+        merged = {**self._context, **context} if context else dict(self._context)
+        return Scope(self.container, merged)
+
+    def create_scope(self, context: dict[Any, Any] | None = None) -> "Scope":
+        """Alias for :meth:`scope`."""
+        return self.scope(context)
+
+    def ascope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
+        """Open a nested async child scope inheriting this scope's context."""
+        merged = {**self._context, **context} if context else dict(self._context)
+        return AsyncScope(self.container, merged)
 
     @overload
     def resolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -326,7 +455,7 @@ class AsyncScope:
         self._scoped_instances: dict[Any, Any] = {}
         self._context: dict[Any, Any] = context or {}
         # Created lazily: a scope that opens no async resources pays nothing.
-        self._stack: AsyncExitStack | None = None
+        self._stack: _ResilientAsyncStack | None = None
 
     async def __aenter__(self) -> "AsyncScope":
         return self
@@ -339,13 +468,27 @@ class AsyncScope:
         finally:
             self._scoped_instances.clear()
 
-    def _ensure_stack(self) -> AsyncExitStack:
+    def _ensure_stack(self) -> _ResilientAsyncStack:
         if self._stack is None:
-            self._stack = AsyncExitStack()
+            self._stack = _ResilientAsyncStack()
         return self._stack
 
-    def _ensure_async_stack(self) -> AsyncExitStack:
+    def _ensure_async_stack(self) -> _ResilientAsyncStack:
         return self._ensure_stack()
+
+    def ascope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
+        """Open a nested async child scope inheriting this scope's context.
+
+        Values in ``context`` override parent keys for the child scope without
+        mutating the parent. Scoped services and async resources in the child
+        are isolated and finalized when the child exits.
+        """
+        merged = {**self._context, **context} if context else dict(self._context)
+        return AsyncScope(self.container, merged)
+
+    def scope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
+        """Alias for :meth:`ascope`."""
+        return self.ascope(context)
 
     @overload
     async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -427,9 +570,9 @@ class Container:
         # per-call set; the compiled fast path needs no guard at all.
         self._resolving_local = threading.local()
         self._version = 0
-        # Lazily created AsyncExitStack holding singleton async resources;
+        # Lazily created stack holding singleton async resources;
         # finalized by `await container.aclose()` at shutdown.
-        self._async_stack: AsyncExitStack | None = None
+        self._async_stack: _ResilientAsyncStack | None = None
         # instance_keys of singleton async resources entered on _async_stack, so
         # aclose() can evict them and avoid handing back a finalized object.
         self._async_resource_keys: set[Any] = set()
@@ -454,10 +597,10 @@ class Container:
         # concurrent coroutines awaiting the same uncached singleton share one
         # build instead of each constructing their own.
         self._async_inflight: dict[Any, asyncio.Future[Any]] = {}
-        # Lazily created ExitStack holding singleton sync resources; finalized by
+        # Lazily created stack holding singleton sync resources; finalized by
         # container.close() at shutdown, with their instance_keys tracked so close()
         # can evict them (mirrors the async stack / aclose()).
-        self._sync_stack: ExitStack | None = None
+        self._sync_stack: _ResilientSyncStack | None = None
         self._sync_resource_keys: set[Any] = set()
         self._open_generic_cache: dict[
             tuple[type | str, str | None], list[Registration]
@@ -2511,9 +2654,9 @@ class Container:
             return scope._ensure_stack().enter_context(cm)
         return factory(*args)
 
-    def _get_sync_stack(self) -> ExitStack:
+    def _get_sync_stack(self) -> _ResilientSyncStack:
         if self._sync_stack is None:
-            self._sync_stack = ExitStack()
+            self._sync_stack = _ResilientSyncStack()
         return self._sync_stack
 
     def close(self) -> None:
@@ -2618,9 +2761,9 @@ class Container:
             self._async_resource_keys.clear()
             await stack.aclose()
 
-    def _get_async_stack(self) -> AsyncExitStack:
+    def _get_async_stack(self) -> _ResilientAsyncStack:
         if self._async_stack is None:
-            self._async_stack = AsyncExitStack()
+            self._async_stack = _ResilientAsyncStack()
         return self._async_stack
 
     async def _aresolve_one(
@@ -2778,26 +2921,39 @@ class Container:
         scope: AsyncScope,
         resolving: set[Any],
     ) -> Any:
+        # Guard against a singleton factory/service transitively awaiting its own
+        # in-flight task, which would otherwise deadlock permanently.
+        if instance_key in resolving:
+            service = (
+                instance_key[0][0]
+                if isinstance(instance_key, tuple)
+                and instance_key
+                and isinstance(instance_key[0], tuple)
+                else instance_key
+            )
+            raise CyclicDependencyException(service)
+
         # asyncio is single-threaded, so reserving the in-flight task before the
         # first await is atomic: a coroutine that arrives while a build is pending
         # awaits the same shielded task instead of starting its own. Shielding
         # prevents cancelling one waiter from aborting the shared build for others.
         task = self._async_inflight.get(instance_key)
         if task is None:
+            child_resolving = resolving | {instance_key}
 
             async def _build() -> Any:
                 try:
                     instance = await self._acreate_instance_from_registration(
-                        registration, scope, resolving, singleton=True
+                        registration, scope, child_resolving, singleton=True
                     )
+                    self._singletons[instance_key] = instance
+                    if registration.is_resource:
+                        self._async_resource_keys.add(instance_key)
+                    elif registration.is_sync_resource:
+                        self._sync_resource_keys.add(instance_key)
+                    return instance
                 finally:
                     self._async_inflight.pop(instance_key, None)
-                self._singletons[instance_key] = instance
-                if registration.is_resource:
-                    self._async_resource_keys.add(instance_key)
-                elif registration.is_sync_resource:
-                    self._sync_resource_keys.add(instance_key)
-                return instance
 
             def _consume_unretrieved(done: asyncio.Future[Any]) -> None:
                 if not done.cancelled():
