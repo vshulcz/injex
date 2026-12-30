@@ -63,6 +63,7 @@ class Registration:
         "kind",
         "lifestyle",
         "plan",
+        "typevar_map",
     )
 
     def __init__(
@@ -72,12 +73,14 @@ class Registration:
         factory: Callable[..., Any] | None = None,
         instance: Any | None = None,
         lifestyle: str = LifeStyle.TRANSIENT,
+        typevar_map: dict[Any, Any] | None = None,
     ):
         self.kind = kind
         self.implementation = implementation
         self.factory = factory
         self.instance = instance
         self.lifestyle = lifestyle
+        self.typevar_map = typevar_map
         self.cache_key: Any = None
         self.plan: _ServicePlan | _FactoryPlan | None = None
         self.fast_creator: Callable[[Any], Any] | None = None
