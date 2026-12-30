@@ -109,13 +109,20 @@ The check now passes without creating either object.
 Validation does not call constructors or factories. Runtime errors inside service
 constructors still happen when the service is resolved.
 
-## Architecture rules, snapshots, and CLI
+## Architecture rules, route validation, snapshots, and CLI
 
-Enforce layer boundaries and detect dead registrations or graph drift in CI:
+Enforce layer boundaries, validate framework routes/handlers, and detect dead
+registrations or graph drift in CI:
 
 ```python
 container.forbid_dependency("myapp.domain", "myapp.infra")
-container.assert_valid(roots=[CheckoutController])
+container.assert_valid(
+    roots=[CheckoutController],
+    entrypoints=[app],
+)
+
+# Or validate entrypoints standalone (apps, modules, or handler functions):
+errors = container.validate_entrypoints(app, handle_order_job)
 
 print(container.explain(CheckoutService))
 snapshot = container.graph("json")
@@ -125,6 +132,7 @@ Run the same checks from the CLI:
 
 ```bash
 injex check myapp.bootstrap:container \
+  --routes myapp.api:app \
   --forbid myapp.domain:myapp.infra \
   --snapshot graph.snapshot.json \
   --root myapp.api:CheckoutController
@@ -132,3 +140,6 @@ injex graph myapp.bootstrap:container --format json > graph.snapshot.json
 injex explain myapp.bootstrap:container myapp.orders:CheckoutService
 injex diff main.graph.json pr.graph.json
 ```
+
+`injex` also ships a `.pre-commit-hooks.yaml` hook (`id: injex-check`) so you
+can run `injex check` on every commit.

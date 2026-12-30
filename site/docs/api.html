@@ -71,12 +71,13 @@
 
         <h2>Resolving</h2>
         <ul>
-          <li><code>resolve(interface, name=None)</code> resolves one service.</li>
-          <li><code>resolve_all(interface, name=None)</code> resolves registered implementations (or annotate <code>list[T]</code> / <code>Sequence[T]</code> in constructors).</li>
+          <li><code>resolve(interface, name=None)</code> resolves one service (including closed/open <code>Generic[T]</code> and <code>typing.NewType</code> keys).</li>
+          <li><code>resolve_all(interface, name=None)</code> / <code>await aresolve_all(interface, name=None)</code> resolves registered implementations (or annotate <code>list[T]</code> / <code>Sequence[T]</code> in constructors).</li>
+          <li>Lazy factories: annotate <code>Callable[[], T]</code> (or <code>Callable[[], Awaitable[T]]</code>) to inject a zero-arg deferred resolver.</li>
           <li><code>call(func, **overrides)</code> calls a function with its annotated
             parameters injected; <code>acall</code> is the async form.</li>
           <li><code>scope(context=None)</code> (alias <code>create_scope()</code>) creates a unified
-            <code>Scope</code> usable with both <code>with</code> and <code>async with</code>.</li>
+            <code>Scope</code> usable with both <code>with</code> and <code>async with</code>, and supports nested child scopes via <code>scope.scope(context={...})</code> / <code>scope.ascope()</code>.</li>
         </ul>
         <p>
           To inject a named registration into a constructor, annotate it
@@ -92,13 +93,14 @@ with isolated(container, overrides={PaymentGateway: fake_gateway}):
 
         <h2>Validation, graph inspection &amp; tracing</h2>
         <ul>
-          <li><code>validate(roots=None)</code> returns validation errors (missing deps, cycles, captive deps, and <code>forbid_dependency()</code> rules).</li>
-          <li><code>assert_valid(roots=None)</code> raises <code>ContainerValidationException</code> with <code>Path:</code> and <code>Hint:</code> lines.</li>
+          <li><code>validate(roots=None, entrypoints=None)</code> returns validation errors (missing deps, cycles, captive deps, <code>forbid_dependency()</code> rules, and <code>entrypoints</code>).</li>
+          <li><code>validate_entrypoints(*targets)</code> checks framework apps, modules, or handler functions for unregistered <code>Injected[T]</code> / <code>Provide(T)</code> parameters.</li>
+          <li><code>assert_valid(roots=None, entrypoints=None)</code> raises <code>ContainerValidationException</code> with <code>Path:</code> and <code>Hint:</code> lines.</li>
           <li><code>forbid_dependency(source, target, *, reason=None)</code> enforces architecture boundaries (also on <code>Module</code>).</li>
           <li><code>graph(fmt="text" | "mermaid" | "dot" | "json")</code> renders or snapshots the graph; <code>diff_graphs()</code> compares JSON snapshots.</li>
           <li><code>explain(interface, name=None)</code> returns the resolution plan for a service.</li>
           <li><code>with container.trace() as report:</code> records opt-in resolution timings (zero fast-path overhead when inactive).</li>
-          <li><code>python -m injex check / graph / explain / diff</code> runs the CI graph contract.</li>
+          <li><code>python -m injex check [--routes module:app] / graph / explain / diff</code> runs the CI graph contract (also via <code>.pre-commit-hooks.yaml</code>).</li>
         </ul>
 
         <h2>Async</h2>
@@ -108,10 +110,12 @@ with isolated(container, overrides={PaymentGateway: fake_gateway}):
           (or <code>add_*_factory</code>) and resolve through the async API.
         </p>
         <ul>
-          <li><code>await container.aresolve(interface, name=None)</code> resolves one
-            service, awaiting any async factory in the graph.</li>
+          <li><code>await container.aresolve(interface, name=None)</code> and
+            <code>await scope.aresolve_all(interface, name=None)</code> resolve
+            services asynchronously (with cycle-safe async singletons).</li>
           <li><code>async with container.scope() as scope:</code> (or <code>ascope()</code>)
-            finalizes scoped/transient async resources LIFO on exit.</li>
+            finalizes scoped/transient resources in resilient LIFO order on exit
+            (raises <code>ExceptionGroup</code> on Python 3.11+ if multiple teardowns fail).</li>
           <li><code>await container.aclose()</code> finalizes singleton async resources
             at shutdown.</li>
         </ul>
@@ -141,7 +145,7 @@ with isolated(container, overrides={PaymentGateway: fake_gateway}):
           <li><code>injex.ext.tasks</code>: <code>inject(container)</code> / <code>ainject(container)</code>
             for Celery, arq, taskiq, RQ, dramatiq, aiogram, and FastStream.</li>
           <li><code>injex.ext.pytest</code>: auto-registered pytest plugin (<code>injex_scope</code>, <code>injex_isolated</code>, <code>@pytest.mark.injex_override</code>).</li>
-          <li>Web adapters: Django, Starlette, Litestar, Flask, aiohttp, Quart, and Sanic.</li>
+          <li>Web adapters with per-request scopes and <code>@inject</code> for <code>Injected[T]</code>: Django, Starlette, Litestar, Flask, aiohttp, Quart, and Sanic.</li>
         </ul>
 
         <h2>Exceptions</h2>
