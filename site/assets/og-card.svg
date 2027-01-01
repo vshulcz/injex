@@ -1,23 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-labelledby="title desc">
+  <title id="title">Injex — fast, zero-dependency typed DI for Python</title>
+  <desc id="desc">Fast, zero-dependency typed dependency injection for Python with CI graph and route validation, Injected[T], Generics, nested scopes, and 0.333 microseconds per resolve.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#080b10" />
-      <stop offset="0.55" stop-color="#111827" />
-      <stop offset="1" stop-color="#0d121a" />
+      <stop offset="0%" stop-color="#080b10" />
+      <stop offset="55%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#080b10" />
     </linearGradient>
-    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#8bd3dd" />
-      <stop offset="1" stop-color="#b8a8ff" />
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8bd3dd" />
+      <stop offset="100%" stop-color="#b8a8ff" />
     </linearGradient>
   </defs>
   <rect width="1200" height="630" fill="url(#bg)" />
-  <circle cx="1040" cy="80" r="240" fill="#b8a8ff" opacity="0.12" />
-  <circle cx="120" cy="540" r="280" fill="#8bd3dd" opacity="0.1" />
-  <rect x="72" y="72" width="1056" height="486" rx="36" fill="#111827" opacity="0.86" stroke="#334155" />
-  <circle cx="132" cy="128" r="10" fill="url(#a)" />
-  <text x="156" y="137" fill="#f8fafc" font-family="Inter, Arial, sans-serif" font-size="28" font-weight="800">Injex</text>
-  <text x="118" y="246" fill="#8bd3dd" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="800" letter-spacing="3">TINY TYPED DI FOR PYTHON</text>
-  <text x="118" y="342" fill="#f8fafc" font-family="Inter, Arial, sans-serif" font-size="70" font-weight="900">Small typed dependency</text>
-  <text x="118" y="426" fill="#f8fafc" font-family="Inter, Arial, sans-serif" font-size="70" font-weight="900">injection for Python.</text>
-  <text x="118" y="492" fill="#cbd5e1" font-family="Inter, Arial, sans-serif" font-size="30">Zero dependencies · typed wiring · scopes · overrides · validation</text>
+  <circle cx="1050" cy="90" r="260" fill="#b8a8ff" opacity="0.12" />
+  <circle cx="140" cy="540" r="280" fill="#8bd3dd" opacity="0.10" />
+  <rect x="64" y="64" width="1072" height="502" rx="34" fill="#111827" fill-opacity="0.88" stroke="#334155" stroke-width="1.5" />
+  <circle cx="128" cy="126" r="11" fill="url(#accent)" />
+  <text x="154" y="136" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="30" font-weight="800">Injex</text>
+  <text x="118" y="214" fill="#8bd3dd" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="21" font-weight="800" letter-spacing="3">FAST · ZERO-DEPENDENCY · PYTHON 3.10–3.14</text>
+  <text x="118" y="302" fill="#f8fafc" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="68" font-weight="900">Typed DI for Python.</text>
+  <text x="118" y="376" fill="#cbd5e1" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="30" font-weight="500">CI graph &amp; route validation · Injected[T] · Generics · nested scopes</text>
+  <rect x="118" y="434" width="236" height="68" rx="16" fill="#0b1220" stroke="#334155" />
+  <text x="142" y="478" fill="#75d6b3" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="30" font-weight="800">0.333 µs/op</text>
+  <rect x="374" y="434" width="186" height="68" rx="16" fill="#0b1220" stroke="#334155" />
+  <text x="398" y="478" fill="#8bd3dd" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="28" font-weight="800">0 deps</text>
+  <rect x="580" y="434" width="320" height="68" rx="16" fill="#0b1220" stroke="#334155" />
+  <text x="604" y="478" fill="#b8a8ff" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="26" font-weight="800">15+ web/CLI/workers</text>
 </svg>
