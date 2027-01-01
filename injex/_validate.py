@@ -540,8 +540,14 @@ def validate_callable(
         dependency_type = type_hints.get(name, param.annotation)
         if isinstance(param.annotation, str):
             raw_dependency_key = get_validation_key(container, param.annotation)
-            if raw_dependency_key in container._registrations:
-                dependency_type = param.annotation
+            if raw_dependency_key in container._registrations and (
+                isinstance(dependency_type, str)
+                or (
+                    not (typevar_map and dependency_type in typevar_map)
+                    and (dependency_type, None) not in container._registrations
+                )
+            ):
+                dependency_type = raw_dependency_key[0]
         if typevar_map:
             dependency_type = _substitute_typevars(dependency_type, typevar_map)
         if _has_typevar(dependency_type):

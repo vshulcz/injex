@@ -171,6 +171,12 @@ class UnmockedDependencyException(DIException):
 
 def _describe_service(service: type | str) -> str:
     if isinstance(service, str):
+        if service.startswith("__injex_decorated__:"):
+            rest = service[len("__injex_decorated__:") :]
+            base, sep, idx = rest.rpartition("#")
+            if sep and base:
+                return f"{base} (inner #{idx})"
+            return rest
         return service
     origin = get_origin(service)
     if origin is not None:

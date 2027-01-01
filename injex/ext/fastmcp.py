@@ -27,7 +27,7 @@ from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
 from injex import Container
-from injex.ext._injected import _resolve_async, _resolve_sync
+from injex.ext._injected import _InjectDecorator, _resolve_async, _resolve_sync
 from injex.ext.cli import _INJECT
 from injex.planning import (
     _extract_injected,
@@ -117,7 +117,7 @@ def _bind_visible(
     return provided
 
 
-def inject_tool(container: Container) -> Callable[[F], F]:
+def inject_tool(container: Container) -> _InjectDecorator:
     """Wrap a sync or async MCP tool function so ``Injected[T]`` parameters are
     resolved from a fresh per-call Injex scope and hidden from MCP schema
     generation."""

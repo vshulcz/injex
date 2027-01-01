@@ -160,3 +160,30 @@ def test_module_decorate_replays_on_include():
     container.include(mod)
     assert container.validate() == []
     assert container.resolve(Repo).get("m") == "cached(sql:m)"
+
+
+class _StringAnnotatedDecorator:
+    def __init__(self, inner: "Repo", cache: "Cache") -> None:
+        self.inner = inner
+        self.cache = cache
+
+    def get(self, key: str) -> str:
+        return f"str({self.inner.get(key)})"
+
+
+def test_decorate_with_string_annotations_validates_and_formats_graph_cleanly():
+    container = Container()
+    container.add_singleton(Cache, Cache)
+    container.add_singleton(Repo, SqlRepo)
+    container.decorate(Repo, _StringAnnotatedDecorator)
+
+    assert container.validate() == []
+    assert container.resolve(Repo).get("k") == "str(sql:k)"
+
+    text_graph = container.graph("text")
+    assert "__injex_decorated__" not in text_graph
+    assert "Repo (inner #1)" in text_graph
+
+    explanation = container.explain(Repo)
+    assert "__injex_decorated__" not in explanation
+    assert "Repo (inner #1)" in explanation
