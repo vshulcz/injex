@@ -83,6 +83,7 @@ def setup_injex(
 
     shutdown = getattr(dispatcher, "shutdown", None)
     if callable(shutdown):
+
         async def _on_shutdown(*_args: Any, **_kwargs: Any) -> None:
             try:
                 await container.aclose()

@@ -104,9 +104,7 @@ def build_flat_creator(
         namespace[sym] = obj
         return sym
 
-    def emit_deps(
-        deps: tuple[Any, ...], child_path: frozenset[Any]
-    ) -> list[str]:
+    def emit_deps(deps: tuple[Any, ...], child_path: frozenset[Any]) -> list[str]:
         child_exprs: list[str] = []
         for dependency_plan in deps:
             if dependency_plan.inject_container:
@@ -285,9 +283,7 @@ def build_async_flat_creator(
         namespace[sym] = obj
         return sym
 
-    def emit_deps(
-        deps: tuple[Any, ...], child_path: frozenset[Any]
-    ) -> list[str]:
+    def emit_deps(deps: tuple[Any, ...], child_path: frozenset[Any]) -> list[str]:
         child_exprs: list[str] = []
         for dependency_plan in deps:
             if dependency_plan.inject_container:
@@ -408,9 +404,7 @@ def build_async_flat_creator(
                 )
             elif reg.is_sync_resource:
                 needs_scope[0] = True
-                call_expr = (
-                    f"scope._ensure_async_stack().enter_generator({call_expr})"
-                )
+                call_expr = f"scope._ensure_async_stack().enter_generator({call_expr})"
             elif reg.is_async:
                 call_expr = f"await {call_expr}"
             if reg.lifestyle == LifeStyle.TRANSIENT:

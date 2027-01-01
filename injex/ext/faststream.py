@@ -94,6 +94,7 @@ def setup_injex(
 
     after_shutdown = getattr(app_or_broker, "after_shutdown", None)
     if callable(after_shutdown):
+
         async def _on_shutdown() -> None:
             try:
                 await container.aclose()

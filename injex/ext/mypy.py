@@ -116,9 +116,7 @@ def _check_instance_registration(ctx: MethodContext) -> Type:
 class InjexMypyPlugin(Plugin):
     """Static checker for Injex ``Container`` and ``Module`` registrations."""
 
-    def get_method_hook(
-        self, fullname: str
-    ) -> Callable[[MethodContext], Type] | None:
+    def get_method_hook(self, fullname: str) -> Callable[[MethodContext], Type] | None:
         if fullname in _CLASS_REG_METHODS:
             return _check_class_registration
         if fullname in _INSTANCE_REG_METHODS:

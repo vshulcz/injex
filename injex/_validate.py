@@ -158,9 +158,7 @@ def validate_container(
     if roots is not None:
         if nodes is None:
             nodes = build_graph_nodes(container)
-        root_labels = [
-            r if isinstance(r, str) else _describe_service(r) for r in roots
-        ]
+        root_labels = [r if isinstance(r, str) else _describe_service(r) for r in roots]
         seen_unused: set[str] = set()
         for node in _find_unreachable_nodes(nodes, root_labels):
             if node.label in seen_unused:

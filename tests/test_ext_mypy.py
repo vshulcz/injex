@@ -13,7 +13,10 @@ def _run_mypy(tmp_path: Path, code: str) -> tuple[str, str, int]:
     )
     target = tmp_path / "sample.py"
     target.write_text(code, encoding="utf-8")
-    return mypy_api.run(["--config-file", str(config), "--no-incremental", str(target)])
+    result: tuple[str, str, int] = mypy_api.run(
+        ["--config-file", str(config), "--no-incremental", str(target)]
+    )
+    return result
 
 
 def test_mypy_plugin_accepts_valid_protocol_and_subclass_registrations(

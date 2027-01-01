@@ -82,9 +82,7 @@ class _InjexScopeMiddleware:
             await self.app(scope, receive, send)
 
 
-def _rewrite_depends_marker(
-    marker: Any, seen: set[int]
-) -> tuple[Any, bool]:
+def _rewrite_depends_marker(marker: Any, seen: set[int]) -> tuple[Any, bool]:
     """If ``marker`` is a FastAPI ``Depends(fn)`` whose callable uses
     ``Injected[T]``, return a new ``Depends(rewritten_fn)``."""
     if not isinstance(marker, DependsParam) or not callable(marker.dependency):
@@ -172,9 +170,7 @@ def _rewrite_injected_endpoint(
 
         if default_changed or hint_changed:
             changed = True
-            new_params.append(
-                param.replace(annotation=new_hint, default=new_default)
-            )
+            new_params.append(param.replace(annotation=new_hint, default=new_default))
             new_annotations[param.name] = new_hint
         else:
             if param.name in type_hints:

@@ -152,9 +152,7 @@ def test_setup_fastmcp_hooks_future_and_existing_tools_and_validates():
 
     # Both pre- and post-registered tools resolve from container
     assert mcp._tool_manager._tools["pre_registered"].fn("a") == "sync:a"
-    assert (
-        asyncio.run(mcp._tool_manager._tools["post_registered"].fn("b")) == "async:b"
-    )
+    assert asyncio.run(mcp._tool_manager._tools["post_registered"].fn("b")) == "async:b"
     assert mcp._tool_manager._tools["bare_decorator"].fn("c") == "sync:c"
 
     # Full validation passes after all tools are registered

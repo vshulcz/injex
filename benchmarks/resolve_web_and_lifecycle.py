@@ -403,9 +403,7 @@ def s2_fastapi_wireup() -> tuple[Any, list[AsyncSession]]:
     return app, seen
 
 
-async def verify_fastapi_app(
-    name: str, app: Any, seen: list[AsyncSession]
-) -> None:
+async def verify_fastapi_app(name: str, app: Any, seen: list[AsyncSession]) -> None:
     s1 = await asgi_get(app)
     s2 = await asgi_get(app)
     assert s1 == 200 and s2 == 200, f"{name}: expected HTTP 200, got {s1}, {s2}"
@@ -424,6 +422,7 @@ def _generate_dag_classes(count: int = 50) -> list[type]:
     classes: list[type] = []
     for i in range(count):
         if i == 0:
+
             def init0(self: Any) -> None:
                 self.idx = 0
 
@@ -655,8 +654,7 @@ async def main() -> None:
         s3_cases.append(("dependency-injector", build_dag_di))
 
     s3_results = [
-        bench_sync(name, fn, warmup=3, iterations=30, rounds=5)
-        for name, fn in s3_cases
+        bench_sync(name, fn, warmup=3, iterations=30, rounds=5) for name, fn in s3_cases
     ]
     report_timing(
         "Scenario 3: 50-service DAG startup + validation + first resolve",

@@ -2266,7 +2266,8 @@ class Container:
 
         self._decorate_counter += 1
         inner_token = (
-            f"__injex_decorated__:{_describe_service(interface)}#{self._decorate_counter}"
+            f"__injex_decorated__:{_describe_service(interface)}"
+            f"#{self._decorate_counter}"
         )
         inner_key: tuple[type | str, str | None] = (inner_token, None)
         self._registrations[inner_key] = list(existing)

@@ -62,6 +62,7 @@ def test_validate_large_diamond_dag_is_fast_and_catches_captive() -> None:
     classes: list[type] = []
     for i in range(40):
         if i == 0:
+
             def init0(self: Any) -> None:
                 pass
 

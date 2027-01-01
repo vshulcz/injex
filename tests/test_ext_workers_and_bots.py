@@ -24,7 +24,7 @@ class FakeUpdate:
         self.text = text
 
 
-def test_aiogram_middleware_and_inject_scoped_teardown() -> None:
+def test_aiogram_middleware_and_inject_scoped_teardown():
     from injex.ext.aiogram import inject, setup_injex
 
     events: list[str] = []
@@ -76,7 +76,7 @@ def test_aiogram_middleware_and_inject_scoped_teardown() -> None:
     # Injected params must be hidden from framework introspection
     assert list(inspect.signature(handle_msg).parameters) == ["message"]
 
-    async def _run() -> str:
+    async def _run():
         mw = dp.update.middlewares[0]
         upd = FakeUpdate("hi")
         result = await mw(lambda ev, _data: handle_msg(ev), upd, {})
@@ -88,7 +88,7 @@ def test_aiogram_middleware_and_inject_scoped_teardown() -> None:
     assert events == ["open", "close"]
 
 
-def test_faststream_middleware_and_inject_scoped_teardown() -> None:
+def test_faststream_middleware_and_inject_scoped_teardown():
     from injex.ext.faststream import inject, setup_injex
 
     events: list[str] = []
@@ -120,7 +120,7 @@ def test_faststream_middleware_and_inject_scoped_teardown() -> None:
 
     assert list(inspect.signature(on_event).parameters) == ["payload"]
 
-    async def _run() -> str:
+    async def _run():
         mw_cls = broker.middlewares[0]
         mw = mw_cls({"raw": True})
         return await mw.consume_scope(
@@ -132,7 +132,7 @@ def test_faststream_middleware_and_inject_scoped_teardown() -> None:
     assert events == ["open", "close"]
 
 
-def test_taskiq_middleware_and_inject_scoped_teardown() -> None:
+def test_taskiq_middleware_and_inject_scoped_teardown():
     from injex.ext.taskiq import inject, setup_injex
 
     events: list[str] = []
@@ -164,7 +164,7 @@ def test_taskiq_middleware_and_inject_scoped_teardown() -> None:
 
     assert list(inspect.signature(send_email).parameters) == ["user_id"]
 
-    async def _run() -> str:
+    async def _run():
         mw = broker.middlewares[0]
         msg = object()
         await mw.pre_execute(msg)
@@ -179,7 +179,7 @@ def test_taskiq_middleware_and_inject_scoped_teardown() -> None:
     assert events == ["open", "close"]
 
 
-def test_celery_signals_and_inject_scoped_teardown() -> None:
+def test_celery_signals_and_inject_scoped_teardown():
     from injex.ext.celery import inject, setup_injex
 
     events: list[str] = []

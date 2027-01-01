@@ -46,7 +46,7 @@ class LoggingRepo:
         return f"log({self.inner.get(key)})"
 
 
-def test_decorate_class_wraps_inner_and_preserves_lifestyle() -> None:
+def test_decorate_class_wraps_inner_and_preserves_lifestyle():
     container = Container()
     container.add_singleton(Cache, Cache)
     container.add_singleton(Repo, SqlRepo)
@@ -64,7 +64,7 @@ def test_decorate_class_wraps_inner_and_preserves_lifestyle() -> None:
     assert r1.inner.calls == 1
 
 
-def test_decorate_stacked_order_and_scoped_lifestyle() -> None:
+def test_decorate_stacked_order_and_scoped_lifestyle():
     container = Container()
     container.add_singleton(Cache, Cache)
     container.add_scoped(Repo, SqlRepo)
@@ -84,7 +84,7 @@ def test_decorate_stacked_order_and_scoped_lifestyle() -> None:
         assert c is not a
 
 
-def test_decorate_factory_sync_and_async() -> None:
+def test_decorate_factory_sync_and_async():
     container = Container()
     container.add_singleton(Cache, Cache)
     container.add_transient(Repo, SqlRepo)
@@ -95,7 +95,7 @@ def test_decorate_factory_sync_and_async() -> None:
     container.decorate(Repo, wrap_sync)
     assert container.resolve(Repo).get("x") == "cached(sql:x)"
 
-    async def _run() -> str:
+    async def _run():
         c = Container()
         c.add_singleton(Cache, Cache)
         c.add_scoped(Repo, SqlRepo)
@@ -112,7 +112,7 @@ def test_decorate_factory_sync_and_async() -> None:
     assert asyncio.run(_run()) == "cached(sql:async)"
 
 
-def test_decorate_named_service_and_override_in_tests() -> None:
+def test_decorate_named_service_and_override_in_tests():
     container = Container()
     container.add_singleton(Cache, Cache)
     container.add_singleton(Repo, SqlRepo, name="primary")
@@ -130,7 +130,7 @@ def test_decorate_named_service_and_override_in_tests() -> None:
     assert container.resolve(Repo, name="primary").get("b") == "cached(sql:b)"
 
 
-def test_decorate_unregistered_raises_and_missing_dep_fails_validate() -> None:
+def test_decorate_unregistered_raises_and_missing_dep_fails_validate():
     class Missing:
         pass
 
@@ -150,7 +150,7 @@ def test_decorate_unregistered_raises_and_missing_dep_fails_validate() -> None:
     assert "Missing" in str(errors[0])
 
 
-def test_module_decorate_replays_on_include() -> None:
+def test_module_decorate_replays_on_include():
     mod = Module("repos")
     mod.add_singleton(Cache, Cache)
     mod.add_singleton(Repo, SqlRepo)
