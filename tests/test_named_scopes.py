@@ -267,3 +267,65 @@ def test_module_and_decorate_preserve_named_scope() -> None:
         with c.trace() as report, sess.scope(name="action") as act2:
             assert act2.resolve(Repo).get() == "wrapped:base"
         assert len(report.events) >= 2
+
+
+def test_override_preserves_named_scope() -> None:
+    c = Container(scopes=("session", "action"))
+
+    class ActionSvc:
+        pass
+
+    class FakeActionSvc(ActionSvc):
+        pass
+
+    c.add_scoped(ActionSvc, scope="action")
+
+    with c.override(ActionSvc, FakeActionSvc), c.scope(name="session") as sess:
+        with pytest.raises(ScopeMismatchException, match="action"):
+            sess.resolve(ActionSvc)
+        with sess.scope(name="action") as act:
+            a1 = act.resolve(ActionSvc)
+            a2 = act.resolve(ActionSvc)
+            assert isinstance(a1, FakeActionSvc)
+            assert a1 is a2
+
+    with pytest.raises(ValueError, match="only supported for scoped"):
+        c.override(ActionSvc, FakeActionSvc, lifestyle="singleton", scope="action")
+
+
+def test_inverted_named_scope_nesting_rejected() -> None:
+    c = Container(scopes=("session", "action"))
+
+    with (
+        c.scope(name="action") as act,
+        pytest.raises(ValueError, match="Cannot open outer scope 'session'"),
+    ):
+        act.scope(name="session")
+
+    async def _run() -> None:
+        async with c.ascope(name="action") as act:
+            with pytest.raises(ValueError, match="Cannot open outer scope 'session'"):
+                act.ascope(name="session")
+
+    asyncio.run(_run())
+
+
+def test_graph_and_explain_show_named_scopes() -> None:
+    c = Container(scopes=("session", "action"))
+
+    class SessionCtx:
+        pass
+
+    class ActionSvc:
+        def __init__(self, s: SessionCtx) -> None:
+            self.s = s
+
+    c.add_scoped(SessionCtx, scope="session")
+    c.add_scoped(ActionSvc, scope="action")
+
+    text = c.graph("text")
+    assert "SessionCtx [scoped:session]" in text
+    assert "ActionSvc [scoped:action]" in text
+    assert "scoped:action" in c.explain(ActionSvc)
+    assert '"kind": "scoped:action"' in c.graph("json")
+    assert "scoped:action" in c.graph("html")

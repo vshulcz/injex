@@ -344,7 +344,7 @@ class Scope:
         isolated and finalized when the child exits. Pass ``name=...`` to enter
         a named scope level (e.g. ``scope(name="action")``).
         """
-        self.container._validate_scope_name(name)
+        self.container._validate_scope_nesting(self, name)
         merged = {**self._context, **context} if context else dict(self._context)
         return Scope(self.container, merged, name=name, parent=self)
 
@@ -358,7 +358,7 @@ class Scope:
         self, context: dict[Any, Any] | None = None, *, name: str | None = None
     ) -> AsyncScope:
         """Open a nested async child scope inheriting this scope's context."""
-        self.container._validate_scope_name(name)
+        self.container._validate_scope_nesting(self, name)
         merged = {**self._context, **context} if context else dict(self._context)
         return AsyncScope(self.container, merged, name=name, parent=self)
 
@@ -511,7 +511,7 @@ class AsyncScope:
         are isolated and finalized when the child exits. Pass ``name=...`` to
         enter a named scope level (e.g. ``ascope(name="action")``).
         """
-        self.container._validate_scope_name(name)
+        self.container._validate_scope_nesting(self, name)
         merged = {**self._context, **context} if context else dict(self._context)
         return AsyncScope(self.container, merged, name=name, parent=self)
 
