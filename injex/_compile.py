@@ -132,7 +132,7 @@ def build_flat_creator(
         path: frozenset[Any],
     ) -> str:
         emitted[0] += 1
-        if emitted[0] > _MAX_FLAT_NODES:
+        if emitted[0] > _MAX_FLAT_NODES or reg.scope is not None:
             raise _NotFlat
 
         if reg.kind == RegistrationType.INSTANCE:
@@ -346,7 +346,7 @@ def build_async_flat_creator(
         path: frozenset[Any],
     ) -> str:
         emitted[0] += 1
-        if emitted[0] > _MAX_FLAT_NODES:
+        if emitted[0] > _MAX_FLAT_NODES or reg.scope is not None:
             raise _NotFlat
 
         if reg.kind == RegistrationType.INSTANCE:
@@ -473,7 +473,7 @@ def build_fast_creator(
         memo[memo_key] = result_inst
         return result_inst
 
-    if registration.kind != RegistrationType.SERVICE:
+    if registration.kind != RegistrationType.SERVICE or registration.scope is not None:
         memo[memo_key] = None
         return None
 

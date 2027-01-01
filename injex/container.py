@@ -92,6 +92,7 @@ from .errors import (
     InvalidLifestyleException,
     MissingTypeAnnotationException,
     PropertyInjectionException,
+    ScopeMismatchException,
     ServiceNotRegisteredException,
     ValidationError,
     _describe_service,
@@ -199,11 +200,14 @@ class Container:
         "_decorate_counter",
         "_externals",
         "_forbidden_rules",
+        "_has_named_scopes",
         "_noscope_creators",
         "_open_generic_cache",
         "_registrations",
         "_resolving_local",
         "_scope_creators",
+        "_scope_order",
+        "_scope_rank",
         "_singleton_lock",
         "_singletons",
         "_strict",
@@ -214,8 +218,18 @@ class Container:
         "_version",
     )
 
-    def __init__(self, *, strict: bool = False) -> None:
+    def __init__(
+        self,
+        *,
+        strict: bool = False,
+        scopes: Iterable[str] | None = None,
+    ) -> None:
         self._strict = strict
+        self._scope_order: tuple[str, ...] = tuple(scopes) if scopes else ()
+        self._scope_rank: dict[str, int] = {
+            name: idx for idx, name in enumerate(self._scope_order)
+        }
+        self._has_named_scopes: bool = False
         self._decorate_counter = 0
         self._externals: set[tuple[type | str, str | None]] = set()
         self._forbidden_rules: list[ForbiddenRule] = []
@@ -381,6 +395,12 @@ class Container:
                 )
         return self
 
+    def _validate_scope_name(self, scope: str | None) -> None:
+        if scope is not None and self._scope_order and scope not in self._scope_rank:
+            raise ValueError(
+                f"Unknown scope {scope!r}. Declared scopes: {self._scope_order}"
+            )
+
     def register(
         self,
         interface: type,
@@ -390,10 +410,19 @@ class Container:
         *,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> None:
         """Register a class. ``implementation`` defaults to ``interface``.
         Dependencies are read from the constructor's type hints."""
         _ensure_valid_lifestyle(lifestyle)
+        if scope is not None:
+            if lifestyle != LifeStyle.SCOPED:
+                raise ValueError(
+                    "scope=... is only valid for scoped registrations "
+                    f"(got lifestyle={lifestyle!r})."
+                )
+            self._validate_scope_name(scope)
+            self._has_named_scopes = True
         if implementation is None:
             implementation = interface
         impl_cls, typevar_map = _unwrap_generic_class(implementation)
@@ -403,6 +432,7 @@ class Container:
             implementation=impl_cls,
             lifestyle=lifestyle,
             typevar_map=typevar_map,
+            scope=scope,
         )
         self._store_registration(
             key, registration, provides=provides, allow_multiple=allow_multiple
@@ -417,6 +447,7 @@ class Container:
         *,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> None:
         """Register a callable that builds the service. The factory's own
         parameters are injected. Coroutine factories and async generators
@@ -424,9 +455,20 @@ class Container:
         if not callable(factory):
             raise ValueError("Factory must be callable")
         _ensure_valid_lifestyle(lifestyle)
+        if scope is not None:
+            if lifestyle != LifeStyle.SCOPED:
+                raise ValueError(
+                    "scope=... is only valid for scoped registrations "
+                    f"(got lifestyle={lifestyle!r})."
+                )
+            self._validate_scope_name(scope)
+            self._has_named_scopes = True
         key = (interface, name)
         registration = Registration(
-            kind=RegistrationType.FACTORY, factory=factory, lifestyle=lifestyle
+            kind=RegistrationType.FACTORY,
+            factory=factory,
+            lifestyle=lifestyle,
+            scope=scope,
         )
         registration.is_resource = inspect.isasyncgenfunction(factory)
         registration.is_sync_resource = inspect.isgeneratorfunction(factory)
@@ -774,19 +816,25 @@ class Container:
         scope = self.create_scope()
         return scope.resolve_all(interface, name)
 
-    def create_scope(self, context: dict[Any, Any] | None = None) -> Scope:
+    def create_scope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> Scope:
         """Open a scope usable with both ``with`` and ``async with``.
 
         Scoped services are cached per-scope; sync and async resources opened
         inside it are finalized when the scope exits. ``context`` maps a type
         registered with add_context() to the value for this scope (e.g.
-        ``{Request: request}``).
+        ``{Request: request}``). Pass ``name=...`` to enter a named scope level.
         """
-        return Scope(self, context)
+        self._validate_scope_name(name)
+        return Scope(self, context, name=name)
 
-    def scope(self, context: dict[Any, Any] | None = None) -> Scope:
+    def scope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> Scope:
         """Short alias for :meth:`create_scope` (sync and async scopes)."""
-        return Scope(self, context)
+        self._validate_scope_name(name)
+        return Scope(self, context, name=name)
 
     def scan(self, *sources: Any) -> None:
         """Register every ``@injectable`` class found in the given modules.
@@ -1222,6 +1270,30 @@ class Container:
             label += f" named '{key[1]}'"
         return label
 
+    def _target_scope(
+        self,
+        scope: Scope,
+        registration: Registration,
+        key: tuple[type | str, str | None],
+    ) -> Scope:
+        target = scope._resolve_target_scope(registration.scope)
+        if target is None:
+            assert registration.scope is not None
+            raise ScopeMismatchException(key[0], registration.scope, scope._name)
+        return target
+
+    def _target_ascope(
+        self,
+        scope: AsyncScope,
+        registration: Registration,
+        key: tuple[type | str, str | None],
+    ) -> AsyncScope:
+        target = scope._resolve_target_scope(registration.scope)
+        if target is None:
+            assert registration.scope is not None
+            raise ScopeMismatchException(key[0], registration.scope, scope._name)
+        return target  # type: ignore[return-value]
+
     def _traced_get_instance(
         self,
         registration: Registration,
@@ -1273,11 +1345,14 @@ class Container:
                     return existing
                 return self._get_or_create_singleton(instance_key, registration, scope)
             if registration.lifestyle == LifeStyle.SCOPED:
-                if instance_key in scope._scoped_instances:
+                target_scope = self._target_scope(scope, registration, key)
+                if instance_key in target_scope._scoped_instances:
                     cached = True
-                    return scope._scoped_instances[instance_key]
-                instance = self._create_instance_from_registration(registration, scope)
-                scope._scoped_instances[instance_key] = instance
+                    return target_scope._scoped_instances[instance_key]
+                instance = self._create_instance_from_registration(
+                    registration, target_scope
+                )
+                target_scope._scoped_instances[instance_key] = instance
                 return instance
             return self._create_instance_from_registration(registration, scope)
         finally:
@@ -1321,10 +1396,13 @@ class Container:
                 return existing
             return self._get_or_create_singleton(instance_key, registration, scope)
         elif lifestyle == LifeStyle.SCOPED:
-            if instance_key in scope._scoped_instances:
-                return scope._scoped_instances[instance_key]
-            instance = self._create_instance_from_registration(registration, scope)
-            scope._scoped_instances[instance_key] = instance
+            target_scope = self._target_scope(scope, registration, key)
+            if instance_key in target_scope._scoped_instances:
+                return target_scope._scoped_instances[instance_key]
+            instance = self._create_instance_from_registration(
+                registration, target_scope
+            )
+            target_scope._scoped_instances[instance_key] = instance
             return instance
         else:  # transient
             return self._create_instance_from_registration(registration, scope)
@@ -1476,10 +1554,13 @@ class Container:
                     return existing
                 return self._get_or_create_singleton(instance_key, registration, scope)
             if lifestyle == LifeStyle.SCOPED:
-                if instance_key in scope._scoped_instances:
-                    return scope._scoped_instances[instance_key]
-                instance = self._create_instance_from_registration(registration, scope)
-                scope._scoped_instances[instance_key] = instance
+                target_scope = self._target_scope(scope, registration, key)
+                if instance_key in target_scope._scoped_instances:
+                    return target_scope._scoped_instances[instance_key]
+                instance = self._create_instance_from_registration(
+                    registration, target_scope
+                )
+                target_scope._scoped_instances[instance_key] = instance
                 return instance
             return self._create_instance_from_registration(registration, scope)
 
@@ -1531,11 +1612,15 @@ class Container:
 
     # ------------------------------------------------------------------ async
 
-    def ascope(self, context: dict[Any, Any] | None = None) -> AsyncScope:
+    def ascope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> AsyncScope:
         """Open an async resolution scope. Use as ``async with``; async resources
         resolved inside are finalized when the block exits. ``context`` maps a
-        type registered with add_context() to the value for this scope."""
-        return AsyncScope(self, context)
+        type registered with add_context() to the value for this scope. Pass
+        ``name=...`` to enter a named scope level."""
+        self._validate_scope_name(name)
+        return AsyncScope(self, context, name=name)
 
     async def acall(self, func: Callable[..., Any], /, **overrides: Any) -> Any:
         """Async counterpart of :meth:`call`. Awaits async dependencies, awaits
@@ -1714,13 +1799,14 @@ class Container:
                     instance_key, registration, scope, resolving
                 )
             if registration.lifestyle == LifeStyle.SCOPED:
-                if instance_key in scope._scoped_instances:
+                target_scope = self._target_ascope(scope, registration, key)
+                if instance_key in target_scope._scoped_instances:
                     cached = True
-                    return scope._scoped_instances[instance_key]
+                    return target_scope._scoped_instances[instance_key]
                 instance = await self._acreate_instance_from_registration(
-                    registration, scope, resolving, singleton=False
+                    registration, target_scope, resolving, singleton=False
                 )
-                scope._scoped_instances[instance_key] = instance
+                target_scope._scoped_instances[instance_key] = instance
                 return instance
             return await self._acreate_instance_from_registration(
                 registration, scope, resolving, singleton=False
@@ -1763,12 +1849,13 @@ class Container:
                 instance_key, registration, scope, resolving
             )
         if lifestyle == LifeStyle.SCOPED:
-            if instance_key in scope._scoped_instances:
-                return scope._scoped_instances[instance_key]
+            target_scope = self._target_ascope(scope, registration, key)
+            if instance_key in target_scope._scoped_instances:
+                return target_scope._scoped_instances[instance_key]
             instance = await self._acreate_instance_from_registration(
-                registration, scope, resolving, singleton=False
+                registration, target_scope, resolving, singleton=False
             )
-            scope._scoped_instances[instance_key] = instance
+            target_scope._scoped_instances[instance_key] = instance
             return instance
         return await self._acreate_instance_from_registration(
             registration, scope, resolving, singleton=False
@@ -1791,7 +1878,9 @@ class Container:
                 and isinstance(instance_key[0], tuple)
                 else instance_key
             )
-            raise CyclicDependencyException(service)
+            raise CyclicDependencyException(
+                service if isinstance(service, (type, str)) else str(service)
+            )
 
         # asyncio is single-threaded, so reserving the in-flight task before the
         # first await is atomic: a coroutine that arrives while a build is pending
@@ -2058,6 +2147,7 @@ class Container:
         instance: Any | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> None:
         provided = sum(
             value is not None for value in (implementation, factory, instance)
@@ -2084,6 +2174,7 @@ class Container:
                 name=name,
                 provides=provides,
                 allow_multiple=allow_multiple,
+                scope=scope,
             )
             return
         if (
@@ -2099,6 +2190,7 @@ class Container:
                 name=name,
                 provides=provides,
                 allow_multiple=allow_multiple,
+                scope=scope,
             )
             return
         self.register(
@@ -2108,6 +2200,7 @@ class Container:
             name=name,
             provides=provides,
             allow_multiple=allow_multiple,
+            scope=scope,
         )
 
     def add_singleton(
@@ -2163,8 +2256,10 @@ class Container:
         factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> None:
-        """Register a scoped class or factory (once per scope)."""
+        """Register a scoped class or factory (once per scope). Pass
+        ``scope="action"`` to bind it to a named scope level."""
         self._add_with_lifestyle(
             LifeStyle.SCOPED,
             interface,
@@ -2173,6 +2268,7 @@ class Container:
             factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
+            scope=scope,
         )
 
     def add_singleton_factory(
@@ -2221,6 +2317,7 @@ class Container:
         *,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> None:
         """Register a factory invoked once per scope (scoped). Async-generator
         factories yield a scoped resource finalized when the scope exits."""
@@ -2231,6 +2328,7 @@ class Container:
             name=name,
             provides=provides,
             allow_multiple=allow_multiple,
+            scope=scope,
         )
 
     def decorate(
@@ -2257,6 +2355,9 @@ class Container:
             raise ServiceNotRegisteredException(desc)
 
         effective_lifestyle = lifestyle or existing[-1].lifestyle
+        effective_scope = (
+            existing[-1].scope if effective_lifestyle == LifeStyle.SCOPED else None
+        )
         if effective_lifestyle not in (
             LifeStyle.TRANSIENT,
             LifeStyle.SINGLETON,
@@ -2272,21 +2373,27 @@ class Container:
         inner_key: tuple[type | str, str | None] = (inner_token, None)
         self._registrations[inner_key] = list(existing)
 
+        iface_tv_map: dict[Any, Any] = {interface: inner_token}
+        if not isinstance(interface, str):
+            iface_tv_map[_describe_service(interface)] = inner_token
+
         if isinstance(decorator, type) or isinstance(get_origin(decorator), type):
             impl_cls, base_tv_map = _unwrap_generic_class(decorator)
-            tv_map = {**(base_tv_map or {}), interface: inner_token}
+            tv_map = {**(base_tv_map or {}), **iface_tv_map}
             registration = Registration(
                 RegistrationType.SERVICE,
                 implementation=impl_cls,
                 lifestyle=effective_lifestyle,
                 typevar_map=tv_map,
+                scope=effective_scope,
             )
         elif callable(decorator):
             registration = Registration(
                 RegistrationType.FACTORY,
                 factory=decorator,
                 lifestyle=effective_lifestyle,
-                typevar_map={interface: inner_token},
+                typevar_map=iface_tv_map,
+                scope=effective_scope,
             )
             if inspect.isasyncgenfunction(decorator):
                 registration.is_async = True

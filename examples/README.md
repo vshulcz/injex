@@ -4,6 +4,14 @@ Runnable examples covering core wiring, modern typing, CI validation, async reso
 
 Run any standalone script from the repository root with `python examples/<file>.py` (or `uv run python examples/<file>.py`).
 
+## Production & Named-Scope Examples
+
+| Example | What it demonstrates |
+| --- | --- |
+| [fastapi_uow_app.py](fastapi_uow_app.py) | End-to-end FastAPI app: SQLite UnitOfWork generator resource, `decorate()` caching, `Request` context, nested `Depends`, WebSocket, `isolated()` tests, and `injex check --routes`. |
+| [fastmcp_server.py](fastmcp_server.py) | FastMCP tool server using `setup_fastmcp(mcp, container)` with `Injected[T]` hidden from MCP JSON Schema and per-call scoped teardown. |
+| [named_scopes_ws.py](named_scopes_ws.py) | Multi-level named scopes (`Container(scopes=("session", "action"))`), per-level async resource teardown, and static captive-scope validation. |
+
 ## 1.12 Highlights
 
 | Example | What it demonstrates |

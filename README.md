@@ -259,24 +259,30 @@ See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performa
 | `add_context(T)` | Declare per-scope context values supplied via `scope(context={T: value})`. |
 | `resolve(T)` / `resolve_all(T)` / `aresolve(T)` / `aresolve_all(T)` | Sync and async resolution (auto-injects `list[T]`, `Sequence[T]`, and lazy `Callable[[], T]` / `Callable[[], Awaitable[T]]`). |
 | `call(fn, **overrides)` / `acall(fn, **overrides)` | Invoke any function with its annotated dependencies injected. |
-| `scope()` / `ascope()` / `scope.scope()` | Unified sync/async scopes with nested child scopes and resilient LIFO teardown. |
+| `scope(name=...)` / `ascope(name=...)` / `scope.scope(name=...)` | Unified sync/async scopes with optional named levels (`Container(scopes=...)`), nested child scopes, and resilient LIFO teardown. |
 | `override(T, target)` / `isolated(container)` / `mark_external(T)` | Swap dependencies in tests and fail fast on unmocked external I/O. |
-| `validate()` / `validate_entrypoints()` / `assert_valid()` / `forbid_dependency()` | Verify wiring, routes, and layer boundaries before startup (`injex check`, `explain`, `diff`). |
-| `graph(fmt=...)` / `explain(T)` / `trace()` | Export `text`/`json`/`mermaid`/`dot` graphs, inspect trees, or profile timings. |
+| `validate()` / `validate_entrypoints()` / `assert_valid()` / `forbid_dependency()` | Verify wiring, routes, captive scopes, and layer boundaries before startup (`injex check`, `explain`, `diff`). |
+| `graph(fmt=...)` / `explain(T)` / `trace()` | Export `text`/`json`/`mermaid`/`dot`/`html` ([live demo](https://vshulcz.github.io/injex/graph-demo.html)), inspect trees, or profile timings. |
 | `scan(module)` / `close()` / `aclose()` | Register `@injectable` classes and finalize singleton resources on shutdown. |
 
 ## Documentation & examples
 
 - [Docs site](https://vshulcz.github.io/injex/) ·
+  [Interactive graph demo](https://vshulcz.github.io/injex/graph-demo.html) ·
   [Tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) ·
   [API reference](https://github.com/vshulcz/injex/blob/main/docs/api.md) ·
   [Validation & CI](https://github.com/vshulcz/injex/blob/main/docs/validation.md) ·
   [Async](https://github.com/vshulcz/injex/blob/main/docs/async.md)
 - [vs FastAPI Depends](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md) ·
   [Recipes](https://github.com/vshulcz/injex/blob/main/docs/recipes.md) ·
+  [Migrating from dishka](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-dishka.md) ·
+  [Migrating from dependency-injector](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-dependency-injector.md) ·
   [Migrating from factories](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-factories.md) ·
   [Performance](https://github.com/vshulcz/injex/blob/main/docs/performance.md)
 - Examples:
+  [FastAPI UoW + decorate + WS](https://github.com/vshulcz/injex/blob/main/examples/fastapi_uow_app.py),
+  [FastMCP server](https://github.com/vshulcz/injex/blob/main/examples/fastmcp_server.py),
+  [named scopes](https://github.com/vshulcz/injex/blob/main/examples/named_scopes_ws.py),
   [shared FastAPI + worker + pytest](https://github.com/vshulcz/injex/tree/main/examples/shared_graph),
   [async FastAPI](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py),
   [FastAPI integration](https://github.com/vshulcz/injex/blob/main/examples/fastapi_ext.py),

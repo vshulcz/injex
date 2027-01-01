@@ -60,6 +60,22 @@ class InvalidLifestyleException(DIException):
         )
 
 
+class ScopeMismatchException(DIException):
+    def __init__(
+        self,
+        interface: type | str,
+        required_scope: str,
+        current_scope: str | None = None,
+    ) -> None:
+        desc = _describe_service(interface)
+        current = f"'{current_scope}'" if current_scope is not None else "<default>"
+        super().__init__(
+            f"Cannot resolve '{desc}': requires active scope '{required_scope}' "
+            f"(current scope: {current}). Enter it with "
+            f"scope(name='{required_scope}') or ascope(name='{required_scope}')."
+        )
+
+
 class AsyncResolutionRequiredException(DIException):
     def __init__(self, factory: object):
         name = getattr(factory, "__name__", repr(factory))

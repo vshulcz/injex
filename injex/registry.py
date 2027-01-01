@@ -63,6 +63,7 @@ class Registration:
         "kind",
         "lifestyle",
         "plan",
+        "scope",
         "typevar_map",
     )
 
@@ -74,6 +75,7 @@ class Registration:
         instance: Any | None = None,
         lifestyle: str = LifeStyle.TRANSIENT,
         typevar_map: dict[Any, Any] | None = None,
+        scope: str | None = None,
     ):
         self.kind = kind
         self.implementation = implementation
@@ -81,6 +83,7 @@ class Registration:
         self.instance = instance
         self.lifestyle = lifestyle
         self.typevar_map = typevar_map
+        self.scope = scope
         self.cache_key: Any = None
         self.plan: _ServicePlan | _FactoryPlan | None = None
         self.fast_creator: Callable[[Any], Any] | None = None
@@ -258,6 +261,7 @@ class Module:
         factory: Callable[..., Any] | None = None,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> Module:
         return self._record(
             "add_scoped",
@@ -267,6 +271,7 @@ class Module:
             factory=factory,
             provides=provides,
             allow_multiple=allow_multiple,
+            scope=scope,
         )
 
     def add_singleton_factory(
@@ -313,6 +318,7 @@ class Module:
         *,
         provides: type | Iterable[type] | None = None,
         allow_multiple: bool = False,
+        scope: str | None = None,
     ) -> Module:
         return self._record(
             "add_scoped_factory",
@@ -321,6 +327,7 @@ class Module:
             name=name,
             provides=provides,
             allow_multiple=allow_multiple,
+            scope=scope,
         )
 
     def add_instance(

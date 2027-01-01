@@ -240,21 +240,51 @@ class Scope:
     __slots__ = (
         "_async_stack",
         "_context",
+        "_name",
+        "_parent",
         "_scoped_instances",
         "_stack",
         "container",
     )
 
-    def __init__(self, container: Container, context: dict[Any, Any] | None = None):
+    def __init__(
+        self,
+        container: Container,
+        context: dict[Any, Any] | None = None,
+        *,
+        name: str | None = None,
+        parent: Scope | None = None,
+    ):
         self.container = container
         self._scoped_instances: dict[Any, Any] = {}
         # Per-scope values supplied by the caller (e.g. the request), read by
         # dependencies registered with add_context().
         self._context: dict[Any, Any] = context or {}
+        self._name: str | None = name
+        self._parent: Scope | None = parent
         # Created lazily so a scope that opens no resources (the common request
         # scope) pays nothing for the teardown stacks.
         self._stack: _ResilientSyncStack | None = None
         self._async_stack: _ResilientAsyncStack | None = None
+
+    @property
+    def name(self) -> str | None:
+        return self._name
+
+    def _resolve_target_scope(self, required_scope: str | None) -> Scope | None:
+        if required_scope is None:
+            cur: Scope | None = self
+            while cur is not None:
+                if cur._name is None:
+                    return cur
+                cur = cur._parent
+            return self
+        cur = self
+        while cur is not None:
+            if cur._name == required_scope:
+                return cur
+            cur = cur._parent
+        return None
 
     def __enter__(self) -> Scope:
         return self
@@ -304,24 +334,33 @@ class Scope:
             self._async_stack = _ResilientAsyncStack()
         return self._async_stack
 
-    def scope(self, context: dict[Any, Any] | None = None) -> Scope:
+    def scope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> Scope:
         """Open a nested child scope inheriting this scope's context values.
 
         Values in ``context`` override parent keys for the child scope without
         mutating the parent. Scoped services and resources in the child are
-        isolated and finalized when the child exits.
+        isolated and finalized when the child exits. Pass ``name=...`` to enter
+        a named scope level (e.g. ``scope(name="action")``).
         """
+        self.container._validate_scope_name(name)
         merged = {**self._context, **context} if context else dict(self._context)
-        return Scope(self.container, merged)
+        return Scope(self.container, merged, name=name, parent=self)
 
-    def create_scope(self, context: dict[Any, Any] | None = None) -> Scope:
+    def create_scope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> Scope:
         """Alias for :meth:`scope`."""
-        return self.scope(context)
+        return self.scope(context, name=name)
 
-    def ascope(self, context: dict[Any, Any] | None = None) -> AsyncScope:
+    def ascope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> AsyncScope:
         """Open a nested async child scope inheriting this scope's context."""
+        self.container._validate_scope_name(name)
         merged = {**self._context, **context} if context else dict(self._context)
-        return AsyncScope(self.container, merged)
+        return AsyncScope(self.container, merged, name=name, parent=self)
 
     @overload
     def resolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -341,12 +380,13 @@ class Scope:
                 return creator(None)
             # Graph needs a scope: run the compiled scope-aware creator with this
             # scope (scoped instances cache in it) instead of the interpreted walk.
-            try:
-                scope_creator = container._scope_creators[interface]
-            except KeyError:
-                scope_creator = container._prime_scope_creator(interface)
-            if scope_creator is not None:
-                return scope_creator(self)
+            if self._name is None and not container._has_named_scopes:
+                try:
+                    scope_creator = container._scope_creators[interface]
+                except KeyError:
+                    scope_creator = container._prime_scope_creator(interface)
+                if scope_creator is not None:
+                    return scope_creator(self)
         return container._resolve_one(interface, self, name)
 
     @overload
@@ -371,9 +411,10 @@ class Scope:
                 creator = container._prime_noscope_creator(interface)
             if creator is not None:
                 return creator(None)
-        acreator = container._get_async_creator(interface, name)
-        if acreator is not None:
-            return await acreator[0](self)
+        if self._name is None and not container._has_named_scopes:
+            acreator = container._get_async_creator(interface, name)
+            if acreator is not None:
+                return await acreator[0](self)
         return await container._aresolve_one(interface, self, name, set())  # type: ignore[arg-type]
 
     @overload
@@ -395,14 +436,51 @@ class AsyncScope:
     """Async resolution scope. Async resources opened inside it are finalized
     (LIFO) when the scope exits."""
 
-    __slots__ = ("_context", "_scoped_instances", "_stack", "container")
+    __slots__ = (
+        "_context",
+        "_name",
+        "_parent",
+        "_scoped_instances",
+        "_stack",
+        "container",
+    )
 
-    def __init__(self, container: Container, context: dict[Any, Any] | None = None):
+    def __init__(
+        self,
+        container: Container,
+        context: dict[Any, Any] | None = None,
+        *,
+        name: str | None = None,
+        parent: Scope | AsyncScope | None = None,
+    ):
         self.container = container
         self._scoped_instances: dict[Any, Any] = {}
         self._context: dict[Any, Any] = context or {}
+        self._name: str | None = name
+        self._parent: Scope | AsyncScope | None = parent
         # Created lazily: a scope that opens no async resources pays nothing.
         self._stack: _ResilientAsyncStack | None = None
+
+    @property
+    def name(self) -> str | None:
+        return self._name
+
+    def _resolve_target_scope(
+        self, required_scope: str | None
+    ) -> Scope | AsyncScope | None:
+        if required_scope is None:
+            cur: Scope | AsyncScope | None = self
+            while cur is not None:
+                if cur._name is None:
+                    return cur
+                cur = cur._parent
+            return self
+        cur = self
+        while cur is not None:
+            if cur._name == required_scope:
+                return cur
+            cur = cur._parent
+        return None
 
     async def __aenter__(self) -> AsyncScope:
         return self
@@ -423,19 +501,25 @@ class AsyncScope:
     def _ensure_async_stack(self) -> _ResilientAsyncStack:
         return self._ensure_stack()
 
-    def ascope(self, context: dict[Any, Any] | None = None) -> AsyncScope:
+    def ascope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> AsyncScope:
         """Open a nested async child scope inheriting this scope's context.
 
         Values in ``context`` override parent keys for the child scope without
         mutating the parent. Scoped services and async resources in the child
-        are isolated and finalized when the child exits.
+        are isolated and finalized when the child exits. Pass ``name=...`` to
+        enter a named scope level (e.g. ``ascope(name="action")``).
         """
+        self.container._validate_scope_name(name)
         merged = {**self._context, **context} if context else dict(self._context)
-        return AsyncScope(self.container, merged)
+        return AsyncScope(self.container, merged, name=name, parent=self)
 
-    def scope(self, context: dict[Any, Any] | None = None) -> AsyncScope:
+    def scope(
+        self, context: dict[Any, Any] | None = None, *, name: str | None = None
+    ) -> AsyncScope:
         """Alias for :meth:`ascope`."""
-        return self.ascope(context)
+        return self.ascope(context, name=name)
 
     @overload
     async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
@@ -454,9 +538,10 @@ class AsyncScope:
                 creator = container._prime_noscope_creator(interface)
             if creator is not None:
                 return creator(None)
-        acreator = container._get_async_creator(interface, name)
-        if acreator is not None:
-            return await acreator[0](self)
+        if self._name is None and not container._has_named_scopes:
+            acreator = container._get_async_creator(interface, name)
+            if acreator is not None:
+                return await acreator[0](self)
         return await container._aresolve_one(interface, self, name, set())
 
     @overload
