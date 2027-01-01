@@ -7,51 +7,71 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.13.0] - 2027-01-01
+
 ### Added
 
+- **Optional named scope levels:** `Container(scopes=("session", "action"))`,
+  `add_scoped(..., scope="action")`, `add_scoped_factory(..., scope="action")`,
+  `scope(name=...)` / `ascope(name=...)`, and `ScopeMismatchException`. Includes
+  static captive-scope validation in `validate()`, inverted-nesting checks,
+  `override()` scope preservation, `scoped:<name>` labels in `graph()` /
+  `explain()`, and zero overhead on default unnamed scopes (#103, #104).
 - **FastAPI parity & fast-path:** `setup_injex()` now rewrites `Injected[T]` on
   `APIWebSocketRoute` handlers and inside nested `Depends(...)` sub-dependencies,
   validates routes at lifespan startup (`validate=True`), and resolves async
   `Injected[T]` routes directly through a pure ASGI `_InjexScopeMiddleware`
-  (`47.3 µs/op` per ASGI request with scoped async generator teardown).
+  (`47.3 µs/op` per ASGI request with scoped async generator teardown) (#102).
 - **Decorators / middleware wrapping:** `Container.decorate(Interface, fn)` and
   `Module.decorate(...)` wrap existing registrations (with inner-instance +
-  container dependency injection) while keeping the original registration's
-  lifestyle.
+  container dependency injection) while preserving the original lifestyle and
+  named scope (#102, #103).
 - **Actionable validation hints:** `ValidationError.hint` with concrete fix
   suggestions for missing registrations, captive scopes, cycles, and missing
-  annotations.
+  annotations (#102).
 - **Interactive HTML graph viewer:** `container.graph("html")` and
   `injex graph --format html` generate a self-contained HTML viewer (search,
-  lifestyle filters, cycle/layer-violation highlighting, zero external CDN).
+  lifestyle filters, cycle/layer-violation highlighting, zero external CDN),
+  with a live demo at `site/graph-demo.html` (#102, #103).
 - **Mypy plugin (`injex.ext.mypy`):** statically checks `Container`/`Module`
   `add_*`/`register*` implementation compatibility against interfaces and
-  `Protocol`s.
+  `Protocol`s, rewrites `@inject` / `@inject_tool` callables so `Injected[T]`
+  parameters become optional keyword-only arguments, and allows `Protocol`/`ABC`
+  in `resolve()` / `aresolve()` (#102).
 - **Dedicated worker, bot & MCP adapters:** `injex.ext.aiogram`,
   `injex.ext.faststream`, `injex.ext.taskiq`, `injex.ext.celery`, and
   `injex.ext.fastmcp` (`inject_tool`, `setup_fastmcp(..., validate=...)`, plus
-  MCP tool entrypoint discovery in `collect_entrypoints()`).
+  MCP tool entrypoint discovery in `collect_entrypoints()`) (#102).
 - **Conditional module inclusion:** `Module(..., when=...)`,
   `Container.include(..., when=...)`, and `Module.include(..., when=...)`
-  supporting `bool | Callable[[], bool]` evaluated at `include()` time.
+  supporting `bool | Callable[[], bool]` evaluated at `include()` time (#102).
+- **Production examples & migration guides:** runnable `examples/fastapi_uow_app.py`,
+  `examples/fastmcp_server.py`, and `examples/named_scopes_ws.py`, plus
+  `docs/migrating-from-dishka.md` and `docs/migrating-from-dependency-injector.md`
+  (#103).
 - **Extended benchmark suite:** `benchmarks/resolve_web_and_lifecycle.py`
   measuring async scoped generator teardown, FastAPI ASGI request latency,
-  50-service diamond DAG startup + validation, and `tracemalloc` peak memory.
+  50-service diamond DAG startup + validation, and `tracemalloc` peak memory (#102).
 
 ### Changed
 
 - Decomposed `injex/container.py` into focused internal modules (`injex/_scope.py`,
   `injex/_compile.py`, `injex/_validate.py`) without breaking public imports or
-  mypy fullnames.
+  mypy fullnames (#102).
 - Replaced per-request `contextmanager`/`asynccontextmanager` wrappers with
   direct generator entry/exit on scope stacks and added scoped/transient factory
   & generator inlining in `build_flat_creator` / `build_async_flat_creator`
   (sync scope + teardown: `11.82 µs -> 3.06 µs`; async scope + teardown:
-  `9.28 µs -> 4.56 µs`).
+  `9.28 µs -> 4.56 µs`) (#102).
 - Added DAG validation memoization (`validated_clean`), flat-creator node cap
   (`_MAX_FLAT_NODES = 64`), and `build_fast_creator` memoization (50-service
   diamond DAG startup + validate: `693 ms -> 1.07 ms`; peak memory:
-  `828.8 KiB -> 90.9 KiB`).
+  `828.8 KiB -> 90.9 KiB`) (#102).
+
+### Fixed
+
+- Fixed `CyclicDependencyException` argument typing in async singleton cycle
+  detection so `pyright` reports 0 errors across core API and examples (#103).
 
 ## [1.12.1] - 2027-01-01
 
