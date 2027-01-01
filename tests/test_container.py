@@ -1044,6 +1044,49 @@ class TestContainer(unittest.TestCase):
         self.assertEqual(errors[0].service, Service)
         self.assertIn("Dependency 'repository' is not registered", errors[0].message)
 
+    def test_validate_accepts_injected_property_with_registered_dependency(self):
+        class Repository: ...
+
+        class Service:
+            @inject
+            def repository(self) -> Repository:
+                raise AssertionError("validation must not access the property")
+
+        self.container.add_singleton(Repository)
+        self.container.add_transient(Service)
+
+        self.assertEqual(self.container.validate(), [])
+
+    def test_validate_reports_missing_injected_property_dependency(self):
+        class MissingRepository: ...
+
+        class Service:
+            @inject
+            def repository(self) -> MissingRepository:
+                raise AssertionError("validation must not access the property")
+
+        self.container.add_transient(Service)
+
+        errors = self.container.validate()
+
+        self.assertEqual(len(errors), 1)
+        self.assertIn("Dependency 'repository' is not registered", errors[0].message)
+        self.assertIn("repository", str(errors[0]))
+
+    def test_validate_reports_missing_injected_property_return_annotation(self):
+        class Service:
+            @inject
+            def repository(self):
+                raise AssertionError("validation must not access the property")
+
+        self.container.add_transient(Service)
+
+        errors = self.container.validate()
+
+        self.assertEqual(len(errors), 1)
+        self.assertEqual(errors[0].code, "missing_annotation")
+        self.assertIn("repository", errors[0].message)
+
     def test_validate_allows_optional_or_default_dependency(self):
         class Cache: ...
 
