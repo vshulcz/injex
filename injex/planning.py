@@ -1,7 +1,8 @@
 import importlib
 import inspect
+import operator
 import types
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from functools import cache
 from typing import (
@@ -162,6 +163,40 @@ def _unwrap_annotated(dependency_type: Any) -> tuple[Any, str | None]:
         name = next((m.name for m in args[1:] if isinstance(m, Named)), None)
         return args[0], name
     return dependency_type, None
+
+
+def _has_typevar(tp: Any) -> bool:
+    if isinstance(tp, TypeVar):
+        return True
+    args = get_args(tp)
+    return any(_has_typevar(arg) for arg in args) if args else False
+
+
+def _substitute_typevars(tp: Any, typevar_map: dict[Any, Any]) -> Any:
+    if not typevar_map:
+        return tp
+    if isinstance(tp, TypeVar):
+        return typevar_map.get(tp, tp)
+    origin = get_origin(tp)
+    if origin is None:
+        return tp
+    args = get_args(tp)
+    if not args:
+        return tp
+    new_args = tuple(_substitute_typevars(arg, typevar_map) for arg in args)
+    if new_args == args:
+        return tp
+    if origin is Union or origin is types.UnionType:
+        result = new_args[0]
+        for item in new_args[1:]:
+            result = result | item
+        return result
+    if origin is Annotated:
+        return operator.getitem(Annotated, new_args)
+    try:
+        return operator.getitem(origin, new_args if len(new_args) > 1 else new_args[0])
+    except TypeError:
+        return tp
 
 
 def _normalize_dependency_type(dependency_type: Any) -> tuple[Any, bool, str | None]:
@@ -326,3 +361,24 @@ def _none_creator(scope: Any) -> Any:
 
 def _make_constant_creator(value: Any) -> Callable[[Any], Any]:
     return lambda scope: value
+
+
+def _extract_lazy_factory(tp: Any) -> tuple[Any, bool] | None:
+    """If ``tp`` is ``Callable[[], T]`` or ``Callable[[], Awaitable[T]]``,
+    return ``(T, is_async)``. Otherwise return ``None``."""
+    if get_origin(tp) is not Callable:
+        return None
+    args = get_args(tp)
+    if len(args) != 2 or args[0] != []:
+        return None
+    ret = args[1]
+    ret_origin = get_origin(ret)
+    if ret_origin is Awaitable:
+        ret_args = get_args(ret)
+        if len(ret_args) == 1:
+            return ret_args[0], True
+    elif ret_origin is Coroutine:
+        ret_args = get_args(ret)
+        if len(ret_args) == 3:
+            return ret_args[2], True
+    return ret, False

@@ -20,11 +20,28 @@ A service registered with ``container.add_context(Request)`` receives the live
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from sanic import HTTPResponse, Request, Sanic
 
 from injex import Container
+from injex.ext._injected import inject_handler
+
+
+def inject(func: Callable[..., Any]) -> Callable[..., Any]:
+    """Resolve ``Injected[T]`` parameters from ``request.ctx.injex``."""
+
+    def _get_scope(args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        request = (
+            kwargs.get("request")
+            if "request" in kwargs
+            else (args[0] if args else None)
+        )
+        ctx = getattr(request, "ctx", None)
+        return getattr(ctx, "injex", None)
+
+    return inject_handler(func, _get_scope)
 
 
 def setup_injex(app: Sanic[Any, Any], container: Container) -> None:

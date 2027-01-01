@@ -7,6 +7,39 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-30
+
+### Added
+
+- Entrypoint and route validation: `Container.validate_entrypoints(*targets)`,
+  `Container.validate(..., entrypoints=...)`, `injex check --routes module:app`,
+  and `.pre-commit-hooks.yaml` for checking `Injected[T]`, `Provide(T)`, and
+  `Inject()` route/CLI/task signatures in CI without constructing services.
+- Unified `@inject` + `Injected[T]` parameter injection across all remaining web
+  adapters (`injex.ext.starlette`, `litestar`, `flask`, `quart`, `sanic`,
+  `aiohttp`, and `django`), plus `Scope.aresolve_all()` and
+  `AsyncScope.aresolve_all()`.
+- Advanced typing support: parameterized `Generic[T]` (closed generics and open
+  generic templates with `TypeVar` substitution on sync, async, and compiled
+  fast paths), distinct `typing.NewType` dependency keys, and synthesized lazy
+  factories for `Callable[[], T]` and `Callable[[], Awaitable[T]]`.
+- Nested scopes (`Scope.scope(context={...})`, `Scope.create_scope()`,
+  `Scope.ascope()`, `AsyncScope.ascope()`, `AsyncScope.scope()`) with inherited
+  parent context, isolated scoped instances, and child-first teardown.
+
+### Fixed
+
+- Cyclic async singleton factories now raise `CyclicDependencyException`
+  immediately instead of deadlocking on `asyncio.shield` in
+  `_aget_or_create_singleton()`.
+- Resource teardown across `Scope`, `AsyncScope`, and `Container` now finalizes
+  every remaining resource in LIFO order even when one or more finalizers raise
+  (fixing a `Scope.__aexit__` sync resource leak when an async finalizer raised,
+  and raising `ExceptionGroup` on Python 3.11+ when multiple teardown errors
+  occur).
+
+## [1.11.0] - 2026-12-29
+
 ### Added
 
 - `Injected[T]` type alias for decorator-free injection in FastAPI (`setup_injex`

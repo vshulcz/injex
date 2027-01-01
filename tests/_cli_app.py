@@ -1,7 +1,10 @@
 """Fixtures for the CLI tests: a valid container, a broken one, a factory, and
 a non-container attribute."""
 
-from injex import Container
+from dataclasses import dataclass
+from typing import Any
+
+from injex import Container, Injected
 
 
 class Config: ...
@@ -57,3 +60,31 @@ def exploding_builder() -> Container:
 
 
 not_a_container = 42
+
+
+@dataclass
+class _FakeRoute:
+    path: str
+    endpoint: Any
+    methods: set[str]
+
+
+@dataclass
+class _FakeApp:
+    routes: list[_FakeRoute]
+
+
+def ok_endpoint(client: Injected[Client]) -> None:
+    del client
+
+
+def broken_endpoint(missing: Injected[Missing]) -> None:
+    del missing
+
+
+valid_app = _FakeApp(routes=[_FakeRoute("/ok", ok_endpoint, {"GET"})])
+broken_app = _FakeApp(routes=[_FakeRoute("/broken", broken_endpoint, {"POST"})])
+
+
+def make_valid_app() -> _FakeApp:
+    return valid_app

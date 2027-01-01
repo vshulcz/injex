@@ -17,13 +17,17 @@ Key facts:
 - Lifetimes: singleton, transient, scoped
 - Features: typed constructor injection, unified `add_*` targets (`factory=`,
   `instance=`, callables), `Module(name=...)` + `include()`, `strict=True`,
-  `provides=[...]`, automatic `list[T]` / `Sequence[T]` collection injection,
-  named registrations (`Annotated[T, Named(...)]`), optional dependencies,
-  property injection, positional test overrides (`override(Interface, fake)`),
-  graph validation
-- CI graph contract: `python -m injex check`, `graph`, `explain`, `diff`
-  (also the `injex` console script); validates missing deps, cycles, captive
-  dependencies, `forbid_dependency()` architecture rules, and JSON snapshots
+  `provides=[...]`, closed and open parameterized `Generic[T]`, `typing.NewType`
+  distinct keys, lazy `Callable[[], T]` / `Callable[[], Awaitable[T]]`
+  factories, automatic `list[T]` / `Sequence[T]` collection injection, named
+  registrations (`Annotated[T, Named(...)]`), optional dependencies, property
+  injection, positional test overrides (`override(Interface, fake)`), graph and
+  entrypoint validation
+- CI graph contract: `python -m injex check` (including `--routes module:app`
+  and `.pre-commit-hooks.yaml`), `graph`, `explain`, `diff` (also the `injex`
+  console script); validates missing deps, cycles, captive dependencies,
+  `forbid_dependency()` architecture rules, entrypoint/route parameters
+  (`validate_entrypoints()`), and JSON snapshots
 - Graph inspection & profiling: `container.graph(fmt="text"|"mermaid"|"dot"|"json")`,
   `injex.graph.from_json()`, `diff_graphs()`, `container.explain(T)`, and opt-in
   `with container.trace() as report:` (zero overhead when inactive)
@@ -33,20 +37,23 @@ Key facts:
   `UnmockedDependencyException` on unmocked external I/O; auto-registered pytest
   plugin (`injex.ext.pytest`: `injex_scope`, `injex_isolated`,
   `@pytest.mark.injex_override`)
-- Resources: generator factories (sync and async) with teardown finalized on
-  scope exit or `close()` / `aclose()`
-- Unified scopes & async: `with container.scope()` and
+- Resources: generator factories (sync and async) with resilient LIFO teardown
+  finalized on scope exit or `close()` / `aclose()` (all remaining resources
+  still close on error; raises `ExceptionGroup` on Python 3.11+)
+- Unified & nested scopes and async: `with container.scope()` and
   `async with container.scope()` (`create_scope()` / `ascope()` preserved),
-  `aresolve()`, `acall()`, `aclose()`
+  nested `scope.scope(context={...})` / `scope.ascope()`, `aresolve()`,
+  `aresolve_all()`, `acall()`, `aclose()`, cycle-safe async singletons
 - Function injection: `container.call(fn, **overrides)` / `acall`
 - Auto-registration: `@injectable` + `container.scan(module)`
 - Context data: `add_context(T)` + `scope(context={T: value})` injects
   per-scope values (the request, current user, tenant id) without globals
 - Integrations (`injex.ext.*`): `Injected[T]` and per-request scopes for FastAPI
-  (`setup_injex` validates on startup by default), Django, Starlette, Litestar,
-  Flask, aiohttp, Sanic, Quart; `inject`/`ainject` decorators for task/handler
-  runners (Celery, arq, taskiq, RQ, dramatiq, aiogram, FastStream);
-  `Injected[T]` / `Inject` + `wire` for Typer/Click CLIs
+  (`setup_injex` validates on startup by default), plus `@inject` for
+  `Injected[T]` in Django, Starlette, Litestar, Flask, aiohttp, Sanic, and
+  Quart; `inject`/`ainject` decorators for task/handler runners (Celery, arq,
+  taskiq, RQ, dramatiq, aiogram, FastStream); `Injected[T]` / `Inject` + `wire`
+  for Typer/Click CLIs
 - Performance snapshot: `0.333 µs/op` median resolve time on the project small
   service-graph benchmark
 

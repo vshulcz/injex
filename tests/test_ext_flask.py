@@ -65,3 +65,27 @@ def test_scoped_resource_finalized_after_response():
 
     app.test_client().get("/")
     assert events == ["open", "view", "close"]
+
+
+def test_inject_decorator_resolves_injected_param():
+    from injex import Injected
+    from injex.ext.flask import inject
+
+    class CurrentUser:
+        def __init__(self, request: Request) -> None:
+            self.user = request.headers.get("X-User", "anon")
+
+    container = Container()
+    container.add_context(Request)
+    container.add_transient(CurrentUser)
+
+    app = _app(container)
+
+    @app.route("/me")
+    @inject
+    def me(user: Injected[CurrentUser]) -> str:
+        return user.user
+
+    client = app.test_client()
+    assert client.get("/me", headers={"X-User": "ada"}).text == "ada"
+    assert client.get("/me").text == "anon"

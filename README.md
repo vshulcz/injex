@@ -1,4 +1,10 @@
+<div align="center">
+
 # Injex
+
+**Fast, zero-dependency typed dependency injection for Python.**
+
+`0.333 µs/op` resolves · CI graph & route validation · `Injected[T]` across 8 web frameworks, CLIs, and workers · `Generic[T]`, `NewType`, nested scopes, and pytest I/O isolation.
 
 [![Build](https://github.com/vshulcz/injex/actions/workflows/ci.yml/badge.svg)](https://github.com/vshulcz/injex/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/injex.svg)](https://pypi.org/project/injex/)
@@ -8,396 +14,267 @@
 [![License](https://img.shields.io/github/license/vshulcz/injex.svg)](https://github.com/vshulcz/injex/blob/main/LICENSE)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/vshulcz/injex/badge)](https://scorecard.dev/viewer/?uri=github.com/vshulcz/injex)
 
-**One typed service graph for FastAPI, workers, CLIs, and tests. Catches missing
-dependencies, cycles, and captive scoped dependencies in CI before anything starts,
-with zero runtime dependencies.**
+[Docs](https://vshulcz.github.io/injex/) · [15-Second Example](#15-second-example) · [Benchmarks](#benchmarks) · [Comparison](#how-injex-compares) · [API](#api-at-a-glance) · [Examples](https://github.com/vshulcz/injex/tree/main/examples)
 
-Wire your services once at the composition root, validate the graph without
-constructing any clients or pools, then reuse that graph across HTTP routes,
-background jobs, CLI commands, and pytest. Domain classes stay plain Python: normal
-constructors, normal type hints, no Injex imports or decorators.
-
-![Injex validates the dependency graph before startup](https://raw.githubusercontent.com/vshulcz/injex/main/site/assets/validate-demo.gif)
+</div>
 
 ```bash
 pip install injex
 ```
 
-## Catch a broken graph in 60 seconds
+Domain classes stay plain Python — normal constructors, normal type hints, zero `injex` imports. Wire your service graph once at the composition root, verify every service and route in CI before anything starts, and reuse that graph across FastAPI, workers, CLIs, and tests.
+
+## 15-second example
 
 ```python
-# bootstrap.py
-from injex import Container
+# domain.py — zero injex imports
+class OrderRepo:
+    def save(self, sku: str) -> int: ...
 
+class CreateOrder:
+    def __init__(self, repo: OrderRepo):
+        self.repo = repo
 
-class Mailer:
-    def send(self, email: str, text: str) -> None:
-        print(f"Sent to {email}: {text}")
-
-
-class SendReceipt:
-    def __init__(self, mailer: Mailer):
-        self.mailer = mailer
-
-    def execute(self, email: str) -> None:
-        self.mailer.send(email, "Payment received")
-
-
-def build_container() -> Container:
-    c = Container()
-    c.add_transient(SendReceipt)
-    # c.add_singleton(Mailer)  # uncomment after the first check
-    return c
+    def execute(self, sku: str) -> int:
+        return self.repo.save(sku)
 ```
-
-Run the CI gate without opening any socket, pool, or service:
-
-```bash
-python -m injex check bootstrap:build_container
-# FAIL: bootstrap:build_container — 1 error(s):
-#   - SendReceipt: Dependency 'mailer' is not registered: Mailer. Resolution path: SendReceipt -> mailer.
-# (exits 1)
-```
-
-Uncomment `c.add_singleton(Mailer)` and run it again:
-
-```bash
-python -m injex check bootstrap:build_container
-# OK: bootstrap:build_container — dependency graph is valid
-# (exits 0)
-
-# Machine-readable JSON for CI pipelines:
-python -m injex check bootstrap:build_container --format json
-```
-
-Then reuse `build_container()` from your API, worker, CLI, or tests. See the
-complete runnable
-[shared FastAPI + worker + pytest example](https://github.com/vshulcz/injex/tree/main/examples/shared_graph).
-
-## What makes it different
-
-Most small DI containers stop at "resolve a graph." Injex turns the wiring into a
-verifiable contract:
-
-- **Static graph checks in CI** — catches missing registrations, missing
-  annotations, cycles, captive scoped dependencies, dead code (`roots=...`), and
-  forbidden cross-layer imports (`forbid_dependency("app.domain", "app.infra")`)
-  without constructing a single client or pool.
-- **Pure domain classes + decorator-free FastAPI** — no `@injectable` on domain
-  types, no `@inject` on FastAPI routes: just `svc: Injected[OrderService]`.
-- **Safe tests by default** — mark external I/O with `mark_external(PaymentGateway)`
-  and use `isolated()` or the built-in pytest plugin (`injex_isolated` +
-  `@pytest.mark.injex_override({...})`) so an unmocked client fails loudly instead
-  of hitting the network.
-- **Graph diffs, `explain()`, and opt-in `trace()`** — snapshot the graph as JSON
-  (`injex graph --format json`), diff PRs (`injex diff`), explain any service tree
-  (`container.explain(OrderService)`), and profile startup/request timings with
-  `with container.trace() as report:` (0% overhead when off).
 
 ```python
-errors = container.validate()       # list of problems, nothing constructed
-container.assert_valid()            # or raise with Path + Hint
+# app.py — composition root + decorator-free FastAPI route
+from fastapi import FastAPI
+from injex import Container, Injected
+from injex.ext.fastapi import setup_injex
+
+container = Container()
+container.add_scoped(OrderRepo)
+container.add_transient(CreateOrder)
+
+app = FastAPI()
+setup_injex(app, container)  # per-request scope + startup validation
+
+@app.post("/orders")
+async def create_order(sku: str, use_case: Injected[CreateOrder]):
+    return {"id": use_case.execute(sku)}
 ```
 
-Run the same checks in CI, no test harness needed:
+Validate both the container graph and every framework route in CI without opening a DB pool or HTTP client:
+
+```bash
+injex check app:container --routes app:app --forbid myapp.domain:myapp.infra
+# OK: app:container — dependency graph is valid (exits 0; exits 1 on any break)
+```
+
+![Injex validates the dependency graph before startup](https://raw.githubusercontent.com/vshulcz/injex/main/site/assets/validate-demo.gif)
+
+---
+
+## CI graph & route contract
+
+Most DI containers stop at resolving objects. Injex turns your dependency graph into a CI contract:
+
+- **Static graph & entrypoint checks** — `validate()`, `validate_entrypoints()`, and `injex check --routes module:app` catch missing registrations, missing type hints, cycles, captive scoped dependencies, dead registrations (`--root`), and broken route/CLI/worker parameters without constructing a single service.
+- **Architecture rules** — `container.forbid_dependency("myapp.domain", "myapp.infra")` (or `--forbid`) blocks cross-layer leaks in CI.
+- **Snapshots, diffs & explanations** — export graphs as `json`, `mermaid`, `dot`, or `text`, diff PRs with `injex diff`, inspect any service tree with `injex explain`, and run checks on every commit via `.pre-commit-hooks.yaml` (`id: injex-check`).
 
 ```bash
 injex check myapp.bootstrap:container \
+  --routes myapp.api:app \
   --forbid myapp.domain:myapp.infra \
   --snapshot graph.snapshot.json \
   --root myapp.api:CheckoutController
+
 injex explain myapp.bootstrap:container myapp.orders:CheckoutService
 injex diff main.graph.json pr.graph.json
 ```
 
-And print the wiring to read or diff it (`text`, `json`, `mermaid`, or `dot`, zero deps):
+Missing bindings report the exact resolution path and suggest the nearest registered name:
 
-```python
-print(container.graph("mermaid"))
+```text
+Repo: Dependency 'session' is not registered: Session.
+  Path: Handler -> UseCase -> Repo -> session
+  Hint: Did you mean Sesion?
 ```
 
-## Modules, lifetimes, collections, and overrides
+## Modern Python typing out of the box
+
+Closed and open parameterized `Generic[T]` (with `TypeVar` substitution on sync, async, and compiled fast paths), distinct `NewType` keys, lazy factories, multi-binding collections, and named bindings all work natively:
 
 ```python
-from injex import Container, Module
+from collections.abc import Awaitable, Callable
+from typing import Annotated, Generic, NewType, TypeVar
+from injex import Container, Module, Named
+
+T = TypeVar("T")
+DatabaseUrl = NewType("DatabaseUrl", str)
+
+class Repo(Generic[T]):
+    def __init__(self, dsn: DatabaseUrl):
+        self.dsn = dsn
+
+class OrderService:
+    def __init__(
+        self,
+        orders: Repo[Order],                         # open Generic[T] substitution
+        channels: list[NotificationChannel],         # automatic multi-binding collection
+        mailer: Callable[[], HeavyMailer],           # lazy factory (resolved on demand)
+        cache: Annotated[Cache, Named("primary")],   # named dependency
+    ): ...
 
 infra = Module("infra")
-infra.add_singleton(Settings, instance=Settings())
-infra.add_scoped(DbSession, factory=make_session)
+infra.add_instance(DatabaseUrl, DatabaseUrl("postgres://..."))
+infra.add_scoped(Repo)                               # matches Repo[Order], Repo[User], ...
 infra.add_singleton(EmailChannel, provides=[NotificationChannel], allow_multiple=True)
 infra.add_singleton(SlackChannel, provides=[NotificationChannel], allow_multiple=True)
-infra.mark_external(PaymentGateway)
 
 container = Container(strict=True).include(infra, app_module)
-
-# Any service taking `channels: list[NotificationChannel]` gets [EmailChannel, SlackChannel].
-# Swap a dependency inside a test (accepts an instance or class), restored on exit:
-with container.override(PaymentGateway, fake_gateway):
-    container.resolve(CheckoutService).checkout("book", 42)
 ```
 
-With pytest (auto-registered via `pytest11`), define an `injex_container` fixture
-in `conftest.py` and use `injex_scope`, `injex_isolated`, and
-`@pytest.mark.injex_override`:
+## Async resources, nested scopes & tracing
+
+Generator factories (`def` / `async def`) are managed resources finalized in strict LIFO order. Even if one finalizer raises, every remaining resource still closes (multiple teardown errors raise `ExceptionGroup` on Python 3.11+). Async singletons are cycle-safe, and child scopes inherit parent context while isolating scoped instances and teardown:
 
 ```python
-@pytest.mark.injex_override({PaymentGateway: FakeGateway()})
-def test_checkout(injex_isolated):
-    svc = injex_isolated.resolve(CheckoutService)
-    assert svc.checkout("book", 42)
-```
-
-See the [tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) for factories, named registrations,
-`resolve_all()`, optional dependencies, and property injection.
-
-## Wire functions, not just classes
-
-`call()` invokes any function with its annotated parameters injected, while you
-pass the rest — a request, parsed args, a message. It's the building block for
-handlers and commands without turning them into classes:
-
-```python
-def register_user(email: str, use_case: RegisterUser) -> int:
-    return use_case.execute(email)
-
-container.call(register_user, email="ada@example.com")  # use_case is injected
-```
-
-**FastAPI** — `injex.ext.fastapi` opens a scope per request, validates the graph on
-lifespan startup, and injects `Injected[T]` parameters without route decorators
-(`pip install injex[fastapi]`):
-
-```python
-from injex import Injected
-from injex.ext.fastapi import setup_injex
-
-setup_injex(app, container)
-
-@app.post("/users")
-async def create(use_case: Injected[RegisterUser]):
-    return use_case.execute(...)
-```
-
-**Typer / Click** — `injex.ext.cli` injects services; the CLI framework only sees
-the real arguments:
-
-```python
-from injex.ext.cli import Inject, wire
-
-@app.command()
-@wire(container)
-def register(email: str, use_case: RegisterUser = Inject()):
-    use_case.execute(email)
-```
-
-**More frameworks** — `injex.ext` ships a one-line, per-request scope for Django,
-Starlette, Litestar, Flask, aiohttp, Sanic, and Quart, plus `inject` / `ainject`
-decorators for task and handler runners (Celery, arq, taskiq, RQ, dramatiq,
-aiogram, FastStream). The request is put in the scope's context, so a service can
-take it directly:
-
-```python
-container.add_context(Request)  # provided per scope, not constructed
-
-
-class AuditLog:
-    def __init__(self, request: Request):  # the current request, injected
-        self.request = request
-```
-
-**Larger apps** — mark classes with `@injectable` and register them in one call:
-
-```python
-from injex import injectable
-
-@injectable(lifestyle="singleton")
-class ApiClient: ...
-
-container.scan(myapp.services)  # registers every @injectable defined there
-```
-
-## When to use it
-
-- A service layer reused by an API, CLI, worker, and tests, where copy-pasted
-  wiring drifts out of sync.
-- You want a missing or cyclic dependency to fail at startup, not at 3 AM.
-- Tests should replace one real service with a fake without touching production
-  wiring.
-
-**When not to:** a handful of constructor calls in one entrypoint is clearer with
-plain manual wiring — reach for Injex when that wiring starts repeating.
-
-## Async
-
-Injex resolves async dependencies too. Register an `async def` factory or an
-async-generator resource and resolve it through `aresolve()` / `ascope()`:
-
-```python
-async def open_pool(settings: Settings):  # singleton resource, closed on aclose()
+async def open_pool(settings: Settings):     # singleton resource -> container.aclose()
     pool = await create_pool(settings.database_url)
     try:
         yield pool
     finally:
         await pool.aclose()
 
-async def db_session(pool: Pool):  # scoped resource per request or job
+async def db_session(pool: Pool):            # scoped resource -> scope exit
     session = await pool.acquire()
     try:
         yield session
-    except Exception:
-        await session.rollback()
-        raise
-    else:
-        await session.commit()
     finally:
         await session.aclose()
 
 container.add_singleton(Pool, factory=open_pool)
 container.add_scoped(Session, factory=db_session)
 
-async with container.scope() as scope:
-    session = await scope.aresolve(Session)
-```
-
-Profile startup or request resolution timings on demand (zero overhead when off):
-
-```python
-with container.trace() as report:
-    async with container.scope() as scope:
-        await scope.aresolve(CheckoutService)
+with container.trace() as report:            # opt-in profiling, 0% overhead when off
+    async with container.scope(context={Request: req}) as req_scope:
+        async with req_scope.scope(context={TenantId: tid}) as sub_scope:
+            svc = await sub_scope.aresolve(CheckoutService)
 
 print(report.summary())
 ```
 
-Resources are finalized LIFO via the standard library's `AsyncExitStack` (still
-zero runtime deps). The sync `resolve()` raises `AsyncResolutionRequiredException`
-if the graph needs async work, so you never silently get an un-awaited object. See
-[async resolution](https://github.com/vshulcz/injex/blob/main/docs/async.md) and the
-[FastAPI example](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py).
+Sync `resolve()` raises `AsyncResolutionRequiredException` if a subgraph requires async work, so you never silently receive an un-awaited coroutine.
 
-## Scope and non-goals
+## Safe tests by default
 
-Injex stays small on purpose. Its one deliberate non-goal:
+Tag external I/O boundaries once with `mark_external()` and run tests through `isolated()` or the auto-registered pytest plugin (`injex_scope`, `injex_isolated`, `@pytest.mark.injex_override`). Any unmocked external service fails loudly with `UnmockedDependencyException` instead of hitting the network:
 
-- **No config-provider DSL.** Configuration is just another dependency: register a
-  settings object with `add_instance`, or individual values as named registrations
-  (`add_instance(str, dsn, name="database_url")`, injected with
-  `Annotated[str, Named("database_url")]`). Loading and coercing config from
-  env/files is left to tools built for it (`pydantic-settings`).
+```python
+container.mark_external(PaymentGateway)
 
-Framework wiring it *does* do: [`injex.ext.fastapi`](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md)
-injects services into FastAPI routes, and `container.call(fn, ...)` injects into
-any function — Typer/Click commands, workers, message handlers.
+# Standalone override (accepts an instance, class, or factory):
+with container.override(PaymentGateway, FakeGateway()):
+    container.resolve(CheckoutService).checkout("book", 42)
 
-## Performance
+# With pytest (define an `injex_container` fixture in conftest.py):
+@pytest.mark.injex_override({PaymentGateway: FakeGateway()})
+def test_checkout(injex_isolated):
+    svc = injex_isolated.resolve(CheckoutService)
+    assert svc.checkout("book", 42)
+```
 
-Injex compiles and caches a flat creator per service graph. On a small synthetic
-graph (singleton config + client, transient repository/service/use-case) it resolves
-faster than several popular containers on the same machine:
+## One graph across every entrypoint
 
-| Library | Median resolve time |
-| --- | ---: |
-| manual wiring | `0.266 µs/op` |
-| **Injex** | **`0.333 µs/op`** |
-| dishka | `0.786 µs/op` |
-| Wireup, same scope | `0.872 µs/op` |
-| dependency-injector | `1.709 µs/op` |
-| lagom | `9.487 µs/op` |
-| punq | `56.982 µs/op` |
+Use `Injected[T]` consistently across web frameworks, CLIs, and background workers, or call any plain function with `container.call(fn, **overrides)` / `acall()`:
 
-This is synthetic and graph-specific — **not** a universal ranking. Reproduce it:
+| Layer | Integration | Pattern |
+| --- | --- | --- |
+| **FastAPI** | `injex.ext.fastapi` | `setup_injex(app, container)` + decorator-free `Injected[T]` |
+| **Starlette, Litestar, Flask, Quart, Sanic, aiohttp, Django** | `injex.ext.<framework>` | Per-request scope middleware + `@inject` for `Injected[T]` |
+| **Typer / Click** | `injex.ext.cli` | `@wire(container)` + `Injected[T]` / `Inject()` |
+| **Celery, arq, taskiq, RQ, dramatiq, aiogram, FastStream** | `injex.ext.tasks` | `@inject(container)` / `@ainject(container)` + `Injected[T]` |
+| **Any Python function** | Core `Container` | `container.call(fn, **overrides)` / `await container.acall(fn)` |
+| **Auto-discovery (optional)** | Core `Container` | `@injectable` + `container.scan(myapp.services)` |
+
+---
+
+## Benchmarks
+
+Injex compiles and caches a flat creator per service graph. On the project benchmark (singleton config + client, transient repository, email sender, audit log, and use-case; Python 3.13.5 / macOS arm64):
+
+| Library | Median resolve time | vs Injex |
+| --- | ---: | ---: |
+| manual wiring | `0.266 µs/op` | 0.8x |
+| **Injex** | **`0.333 µs/op`** | **1.0x** |
+| dishka | `0.786 µs/op` | 2.4x slower |
+| Wireup (same scope) | `0.872 µs/op` | 2.6x slower |
+| Wireup (scope per op) | `1.544 µs/op` | 4.6x slower |
+| dependency-injector | `1.709 µs/op` | 5.1x slower |
+| lagom | `9.487 µs/op` | 28.5x slower |
+| punq | `56.982 µs/op` | 171x slower |
+
+Synthetic and graph-specific — measure your own app. Reproduce locally:
 
 ```bash
 uv run --with punq --with lagom --with dependency-injector --with wireup --with dishka \
   python benchmarks/resolve_graph.py
 ```
 
-See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performance.md) for the full table and method.
+See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performance.md) for the full table and methodology.
 
-## How it fits
+## How Injex compares
 
-One validated graph at the composition root; every entrypoint resolves from it.
+| Capability | Injex | dishka | Wireup | dependency-injector |
+| --- | :---: | :---: | :---: | :---: |
+| Zero runtime dependencies | ✅ | ✅ | ❌ | ✅ (Cython) |
+| Median resolve speed (benchmark) | **`0.333 µs`** | `0.786 µs` | `0.872 µs` | `1.709 µs` |
+| Pure domain classes (no DI imports) | ✅ | ✅ | ⚠️ (`@injectable`) | ✅ |
+| Static CI graph & route CLI (`--routes`, pre-commit) | ✅ | ❌ | ❌ | ❌ |
+| Architecture rules (`forbid_dependency`) & graph diffs | ✅ | ❌ | ❌ | ❌ |
+| Closed & open `Generic[T]`, `NewType`, lazy factories | ✅ | ✅ | partial | ❌ |
+| `Injected[T]` across web, CLI & task runners | ✅ (8 web + CLI + 7 workers) | ✅ (`FromDishka`) | ✅ | ⚠️ (`Provide`) |
+| Nested scopes & resilient LIFO teardown | ✅ (`ExceptionGroup`) | ✅ (custom ladders) | ⚠️ (2-tier) | ⚠️ (manual) |
+| Built-in pytest plugin & unmocked I/O guard | ✅ (`mark_external`) | ❌ | ❌ | ❌ |
+| Opt-in resolution tracing (`trace()`) | ✅ (0% idle overhead) | ❌ | ❌ | ❌ |
+| Config / env provider DSL | ❌ | ❌ | ❌ | ✅ |
 
-```mermaid
-flowchart LR
-  subgraph root["Composition root — one validated graph"]
-    direction LR
-    S[Settings] --> C[ApiClient]
-    C --> R[UserRepository]
-    C --> E[EmailSender]
-    R --> U[RegisterUser]
-    E --> U
-  end
-  root --> API[FastAPI]
-  root --> CLI[Typer CLI]
-  root --> WK[Worker]
-  root --> TS[Tests]
-```
-
-## How it compares
-
-| Feature | Injex | dependency-injector | punq | lagom |
-| --- | ---: | ---: | ---: | ---: |
-| Zero runtime dependencies | ✅ | ❌ | ✅ | ✅ |
-| Type-hint constructor injection | ✅ | ✅ | ✅ | ✅ |
-| Singleton / transient / scoped | ✅ | ✅ | partial | ✅ |
-| Named registrations | ✅ | ✅ | ❌ | ✅ |
-| Property injection | ✅ | ❌ | ❌ | ❌ |
-| Temporary test overrides | ✅ | ✅ | ❌ | ✅ |
-| **Graph validation without constructing services** | ✅ | ❌ | ❌ | ❌ |
-
-This table contrasts Injex with the minimal containers. For an honest head-to-head
-with the modern full-featured ones — **dishka** and **Wireup** — see
-[compared to larger DI frameworks](https://github.com/vshulcz/injex/blob/main/docs/di-frameworks.md) and the
-[comparison guide](https://github.com/vshulcz/injex/blob/main/docs/comparison.md).
+**When to pick another tool:** use `dependency-injector` if you want a YAML/env configuration provider DSL (Injex pairs with `pydantic-settings`), or `dishka` if you need custom multi-tier scope enums (`APP -> REQUEST -> ACTION -> STEP`). See the full [comparison guide](https://github.com/vshulcz/injex/blob/main/docs/comparison.md) and [compared to larger DI frameworks](https://github.com/vshulcz/injex/blob/main/docs/di-frameworks.md).
 
 ## API at a glance
 
-| Method | Use when |
+| Method | Purpose |
 | --- | --- |
-| `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, or pre-built instance (with optional multi-interface `provides` and `allow_multiple=True`). |
-| `Module("name")` + `container.include(*mods)` | Split large graphs into reusable modules without shared runtime state. |
-| `add_context(T)` | `T` is supplied per scope via `scope(context={T: value})` (e.g. the request). |
-| `scan(module)` | Register every `@injectable` class in a module. |
-| `resolve(T)` / `resolve_all(T)` | Resolve one, or all unnamed implementations (also auto-injected for `list[T]` / `Sequence[T]`). |
-| `call(fn, **overrides)` | Invoke a function with its dependencies injected. |
-| `scope()` / `create_scope()` / `ascope()` | Start a request/job lifetime (`with` or `async with` finalizes scoped resources). |
-| `override(T, target)` / `isolated(container)` | Swap dependencies in tests and fail fast on unmocked `mark_external()` services. |
-| `validate()` / `assert_valid()` / `forbid_dependency()` | Check wiring and layer boundaries before startup (also `injex check`, `injex diff`, `injex explain`). |
-| `graph(fmt="text")` / `explain(T)` | Render the wiring as `text`, `json`, `mermaid`, or `dot`, or inspect one service tree. |
-| `trace()` | Opt-in resolution timing tree (`TraceReport`) with zero overhead when inactive. |
-| `aresolve(T)` / `acall(fn)` / `aclose()` / `close()` | Async equivalents and shutdown finalization for singleton resources. |
+| `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, instance, closed/open `Generic[T]`, or `NewType` (`allow_multiple=True` for collections). |
+| `Module("name")` + `container.include(*mods)` | Compose modular wiring without shared runtime state. |
+| `add_context(T)` | Declare per-scope context values supplied via `scope(context={T: value})`. |
+| `resolve(T)` / `resolve_all(T)` / `aresolve(T)` / `aresolve_all(T)` | Sync and async resolution (auto-injects `list[T]`, `Sequence[T]`, and lazy `Callable[[], T]` / `Callable[[], Awaitable[T]]`). |
+| `call(fn, **overrides)` / `acall(fn, **overrides)` | Invoke any function with its annotated dependencies injected. |
+| `scope()` / `ascope()` / `scope.scope()` | Unified sync/async scopes with nested child scopes and resilient LIFO teardown. |
+| `override(T, target)` / `isolated(container)` / `mark_external(T)` | Swap dependencies in tests and fail fast on unmocked external I/O. |
+| `validate()` / `validate_entrypoints()` / `assert_valid()` / `forbid_dependency()` | Verify wiring, routes, and layer boundaries before startup (`injex check`, `explain`, `diff`). |
+| `graph(fmt=...)` / `explain(T)` / `trace()` | Export `text`/`json`/`mermaid`/`dot` graphs, inspect trees, or profile timings. |
+| `scan(module)` / `close()` / `aclose()` | Register `@injectable` classes and finalize singleton resources on shutdown. |
 
-## Documentation
+## Documentation & examples
 
 - [Docs site](https://vshulcz.github.io/injex/) ·
   [Tutorial](https://github.com/vshulcz/injex/blob/main/docs/tutorial.md) ·
-  [API reference](https://github.com/vshulcz/injex/blob/main/docs/api.md)
-- [Validation guide](https://github.com/vshulcz/injex/blob/main/docs/validation.md) ·
-  [Comparison](https://github.com/vshulcz/injex/blob/main/docs/comparison.md) ·
-  [vs FastAPI Depends](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md)
-- [Recipes](https://github.com/vshulcz/injex/blob/main/docs/recipes.md) ·
-  [Migrating from a factories module](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-factories.md) ·
+  [API reference](https://github.com/vshulcz/injex/blob/main/docs/api.md) ·
+  [Validation & CI](https://github.com/vshulcz/injex/blob/main/docs/validation.md) ·
+  [Async](https://github.com/vshulcz/injex/blob/main/docs/async.md)
+- [vs FastAPI Depends](https://github.com/vshulcz/injex/blob/main/docs/fastapi-depends.md) ·
+  [Recipes](https://github.com/vshulcz/injex/blob/main/docs/recipes.md) ·
+  [Migrating from factories](https://github.com/vshulcz/injex/blob/main/docs/migrating-from-factories.md) ·
   [Performance](https://github.com/vshulcz/injex/blob/main/docs/performance.md)
 - Examples:
-  [one scope per background job](https://github.com/vshulcz/injex/blob/main/examples/worker.py),
-  [shared FastAPI + worker + tests](https://github.com/vshulcz/injex/tree/main/examples/shared_graph),
-  [clean architecture](https://github.com/vshulcz/injex/blob/main/examples/clean_architecture.py),
+  [shared FastAPI + worker + pytest](https://github.com/vshulcz/injex/tree/main/examples/shared_graph),
+  [async FastAPI](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py),
   [FastAPI integration](https://github.com/vshulcz/injex/blob/main/examples/fastapi_ext.py),
   [CLI injection](https://github.com/vshulcz/injex/blob/main/examples/cli_injection.py),
+  [background worker](https://github.com/vshulcz/injex/blob/main/examples/worker.py),
+  [clean architecture](https://github.com/vshulcz/injex/blob/main/examples/clean_architecture.py),
   [config injection](https://github.com/vshulcz/injex/blob/main/examples/config_injection.py),
-  [async FastAPI](https://github.com/vshulcz/injex/blob/main/examples/fastapi_async.py),
   [testing](https://github.com/vshulcz/injex/blob/main/examples/testing.py),
   [scopes](https://github.com/vshulcz/injex/blob/main/examples/scoped.py)
 
 ## Contributing
 
-Contributions are welcome when they keep the API small, tested, and dependency-free.
-Useful changes usually improve documentation, typing, examples, or narrow edge cases.
-See [CONTRIBUTING.md](https://github.com/vshulcz/injex/blob/main/CONTRIBUTING.md).
+Contributions are welcome when they keep the API clean, tested, and dependency-free. See [CONTRIBUTING.md](https://github.com/vshulcz/injex/blob/main/CONTRIBUTING.md).
 
-Thanks to [Muhammad Saqib Atif](https://github.com/msaqibatifj),
-[mahek](https://github.com/mahek56),
-[oppnc](https://github.com/oppnc),
-[YuuGR1337](https://github.com/YuuGR1337), and
-[ankitaparasher04](https://github.com/ankitaparasher04) for improving Injex.
+Thanks to [Muhammad Saqib Atif](https://github.com/msaqibatifj), [mahek](https://github.com/mahek56), [oppnc](https://github.com/oppnc), [YuuGR1337](https://github.com/YuuGR1337), and [ankitaparasher04](https://github.com/ankitaparasher04) for improving Injex.
