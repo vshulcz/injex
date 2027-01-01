@@ -149,7 +149,7 @@ for (const n of allNodes) {
   const g = document.createElementNS(ns, "g");
   g.setAttribute("class", "node");
   g.setAttribute("transform", `translate(${p.x},${p.y})`);
-  const c = colors[n.kind] || "#94a3b8";
+  const c = colors[n.kind] || (n.kind.startsWith("scoped:") ? colors.scoped : "#94a3b8");
   const label = n.label.length > 26 ? n.label.slice(0, 25) + "..." : n.label;
   g.innerHTML = `<rect width="${W}" height="${H}" rx="10" fill="#162033" stroke="${c}" stroke-width="1.5"/>`
     + `<text x="12" y="23" fill="#e5edf8" font-size="12.5" font-weight="600">${label.replace(/&/g,"&amp;").replace(/</g,"&lt;")}</text>`

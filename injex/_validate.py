@@ -284,6 +284,11 @@ def build_graph_nodes(container: Container) -> list[GraphNode]:
                 kind = "instance"
             elif registration.kind == RegistrationType.CONTEXT:
                 kind = "context"
+            elif (
+                registration.lifestyle == LifeStyle.SCOPED
+                and registration.scope is not None
+            ):
+                kind = f"scoped:{registration.scope}"
             else:
                 kind = registration.lifestyle
             nodes.append(

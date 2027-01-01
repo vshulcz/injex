@@ -401,6 +401,26 @@ class Container:
                 f"Unknown scope {scope!r}. Declared scopes: {self._scope_order}"
             )
 
+    def _validate_scope_nesting(
+        self, parent: Scope | AsyncScope, child_name: str | None
+    ) -> None:
+        self._validate_scope_name(child_name)
+        if child_name is None or not self._scope_rank:
+            return
+        child_rank = self._scope_rank[child_name]
+        cur: Scope | AsyncScope | None = parent
+        while cur is not None:
+            if (
+                cur._name is not None
+                and cur._name in self._scope_rank
+                and child_rank < self._scope_rank[cur._name]
+            ):
+                raise ValueError(
+                    f"Cannot open outer scope '{child_name}' inside narrower "
+                    f"scope '{cur._name}'. Declared scopes: {self._scope_order}."
+                )
+            cur = cur._parent
+
     def register(
         self,
         interface: type,
@@ -514,14 +534,17 @@ class Container:
         *,
         factory: Callable[..., Any] | None = None,
         instance: Any | None = None,
-        lifestyle: str = LifeStyle.TRANSIENT,
+        lifestyle: str | None = None,
         name: str | None = None,
+        scope: str | None = None,
     ) -> OverrideContext:
         """Temporarily replace a registration; returns a context manager that
         restores the previous one on exit. Handy for tests.
 
         Accepts a class or an instance as the second positional argument, or
-        explicit ``factory=`` / ``instance=`` keyword arguments.
+        explicit ``factory=`` / ``instance=`` keyword arguments. When replacing
+        a named-scope service with a class or factory, its ``scope`` and
+        ``SCOPED`` lifestyle are preserved unless overridden explicitly.
         """
         provided = sum(
             value is not None for value in (implementation, factory, instance)
@@ -534,7 +557,24 @@ class Container:
         if implementation is not None and not isinstance(implementation, type):
             instance = implementation
             implementation = None
-        _ensure_valid_lifestyle(lifestyle)
+
+        if scope is None and lifestyle is None and instance is None:
+            existing = self._registrations.get((interface, name))
+            if existing and existing[-1].scope is not None:
+                scope = existing[-1].scope
+                lifestyle = LifeStyle.SCOPED
+
+        if scope is not None:
+            self._validate_scope_name(scope)
+            if lifestyle is None:
+                lifestyle = LifeStyle.SCOPED
+            elif lifestyle != LifeStyle.SCOPED:
+                raise ValueError(
+                    "Named scope=... is only supported for scoped registrations."
+                )
+
+        effective_lifestyle = LifeStyle.TRANSIENT if lifestyle is None else lifestyle
+        _ensure_valid_lifestyle(effective_lifestyle)
 
         if instance is not None:
             registration = Registration(
@@ -548,7 +588,8 @@ class Container:
             registration = Registration(
                 kind=RegistrationType.FACTORY,
                 factory=factory,
-                lifestyle=lifestyle,
+                lifestyle=effective_lifestyle,
+                scope=scope,
             )
             registration.is_resource = inspect.isasyncgenfunction(factory)
             registration.is_sync_resource = inspect.isgeneratorfunction(factory)
@@ -559,7 +600,8 @@ class Container:
             registration = Registration(
                 kind=RegistrationType.SERVICE,
                 implementation=implementation,
-                lifestyle=lifestyle,
+                lifestyle=effective_lifestyle,
+                scope=scope,
             )
 
         return OverrideContext(self, (interface, name), registration)
