@@ -100,7 +100,7 @@ def validate_container(
 ) -> list[ValidationError]:
     errors: list[ValidationError] = []
     seen: set[tuple[Any, str | None, str]] = set()
-    validated_clean: set[tuple[Any, int, bool]] = set()
+    validated_clean: set[tuple[Any, int, bool, str | None]] = set()
     for key, registrations in container._registrations.items():
         for registration in registrations:
             for error in validate_registration(
@@ -182,7 +182,7 @@ def validate_container(
 def validate_entrypoints(container: Container, *targets: Any) -> list[ValidationError]:
     errors: list[ValidationError] = []
     seen: set[tuple[Any, str | None, str]] = set()
-    validated_clean: set[tuple[Any, int, bool]] = set()
+    validated_clean: set[tuple[Any, int, bool, str | None]] = set()
     for target in targets:
         for label, func in _collect_entrypoints(target):
             source_key: tuple[type | str, str | None] = (label, None)
@@ -305,14 +305,19 @@ def validate_registration(
     registration: Registration,
     path: list[tuple[type | str, str | None]],
     singleton_owner: tuple[type | str, str | None] | None = None,
-    validated_clean: set[tuple[Any, int, bool]] | None = None,
+    scope_owner: tuple[tuple[type | str, str | None], str] | None = None,
+    validated_clean: set[tuple[Any, int, bool, str | None]] | None = None,
 ) -> list[ValidationError]:
     if singleton_owner is not None:
         captive_kind: str | None = None
         if registration.kind == RegistrationType.CONTEXT:
             captive_kind = "context"
         elif registration.lifestyle == LifeStyle.SCOPED:
-            captive_kind = "scoped"
+            captive_kind = (
+                f"scoped ('{registration.scope}')"
+                if registration.scope is not None
+                else "scoped"
+            )
         elif (
             registration.is_sync_resource or registration.is_resource
         ) and registration.lifestyle != LifeStyle.SINGLETON:
@@ -340,6 +345,38 @@ def validate_registration(
                 )
             ]
 
+    if (
+        scope_owner is not None
+        and container._scope_rank
+        and registration.lifestyle == LifeStyle.SCOPED
+        and registration.scope is not None
+    ):
+        owner_key, owner_scope = scope_owner
+        owner_rank = container._scope_rank.get(owner_scope)
+        dep_rank = container._scope_rank.get(registration.scope)
+        if owner_rank is not None and dep_rank is not None and dep_rank > owner_rank:
+            owner_name = _describe_service(owner_key[0])
+            dep_name = _describe_service(key[0])
+            if key[1] is not None:
+                dep_name += f" named '{key[1]}'"
+            chain_items = tuple(_describe_service(item[0]) for item in (*path, key))
+            chain = " -> ".join(chain_items)
+            return [
+                ValidationError(
+                    owner_key[0],
+                    owner_key[1],
+                    f"Scoped service {owner_name} (scope '{owner_scope}') "
+                    f"depends on narrower scoped dependency {dep_name} "
+                    f"(scope '{registration.scope}').",
+                    detail=(
+                        f" Resolution path: {chain}. Register {owner_name} "
+                        f"in scope '{registration.scope}' or as transient."
+                    ),
+                    code="captive_dependency",
+                    path=chain_items,
+                )
+            ]
+
     # Instances are already built; context values are supplied per-scope by
     # the caller. Both are leaves with nothing to validate.
     if registration.kind in (RegistrationType.INSTANCE, RegistrationType.CONTEXT):
@@ -361,7 +398,19 @@ def validate_registration(
     next_singleton_owner = (
         key if registration.lifestyle == LifeStyle.SINGLETON else singleton_owner
     )
-    clean_key = (key, id(registration), next_singleton_owner is not None)
+    if registration.lifestyle == LifeStyle.SCOPED and registration.scope is not None:
+        next_scope_owner: tuple[tuple[type | str, str | None], str] | None = (
+            key,
+            registration.scope,
+        )
+    else:
+        next_scope_owner = scope_owner
+    clean_key = (
+        key,
+        id(registration),
+        next_singleton_owner is not None,
+        next_scope_owner[1] if next_scope_owner is not None else None,
+    )
     if validated_clean is not None and clean_key in validated_clean:
         return []
 
@@ -382,6 +431,7 @@ def validate_registration(
             key,
             [*path, key],
             singleton_owner=next_singleton_owner,
+            scope_owner=next_scope_owner,
             typevar_map=registration.typevar_map,
             validated_clean=validated_clean,
         )
@@ -406,6 +456,7 @@ def validate_registration(
             key,
             [*path, key],
             singleton_owner=next_singleton_owner,
+            scope_owner=next_scope_owner,
             typevar_map=registration.typevar_map,
             validated_clean=validated_clean,
         )
@@ -430,8 +481,9 @@ def validate_class(
     source_key: tuple[type | str, str | None],
     path: list[tuple[type | str, str | None]],
     singleton_owner: tuple[type | str, str | None] | None = None,
+    scope_owner: tuple[tuple[type | str, str | None], str] | None = None,
     typevar_map: dict[Any, Any] | None = None,
-    validated_clean: set[tuple[Any, int, bool]] | None = None,
+    validated_clean: set[tuple[Any, int, bool, str | None]] | None = None,
 ) -> list[ValidationError]:
     errors: list[ValidationError] = []
     constructor = cls.__init__  # type: ignore[misc]
@@ -444,6 +496,7 @@ def validate_class(
                 path,
                 skip_self=True,
                 singleton_owner=singleton_owner,
+                scope_owner=scope_owner,
                 typevar_map=typevar_map,
                 validated_clean=validated_clean,
             )
@@ -487,6 +540,7 @@ def validate_class(
                 path,
                 name,
                 singleton_owner=singleton_owner,
+                scope_owner=scope_owner,
                 validated_clean=validated_clean,
             )
         )
@@ -500,8 +554,9 @@ def validate_callable(
     path: list[tuple[type | str, str | None]],
     skip_self: bool = False,
     singleton_owner: tuple[type | str, str | None] | None = None,
+    scope_owner: tuple[tuple[type | str, str | None], str] | None = None,
     typevar_map: dict[Any, Any] | None = None,
-    validated_clean: set[tuple[Any, int, bool]] | None = None,
+    validated_clean: set[tuple[Any, int, bool, str | None]] | None = None,
 ) -> list[ValidationError]:
     errors: list[ValidationError] = []
     try:
@@ -561,6 +616,7 @@ def validate_callable(
                 name,
                 has_default=param.default != inspect.Parameter.empty,
                 singleton_owner=singleton_owner,
+                scope_owner=scope_owner,
                 validated_clean=validated_clean,
             )
         )
@@ -575,7 +631,8 @@ def validate_dependency(
     dependency_name: str,
     has_default: bool = False,
     singleton_owner: tuple[type | str, str | None] | None = None,
-    validated_clean: set[tuple[Any, int, bool]] | None = None,
+    scope_owner: tuple[tuple[type | str, str | None], str] | None = None,
+    validated_clean: set[tuple[Any, int, bool, str | None]] | None = None,
 ) -> list[ValidationError]:
     dependency_type, is_optional, dep_name = _normalize_dependency_type(dependency_type)
 
@@ -599,6 +656,7 @@ def validate_dependency(
                 dependency_name,
                 has_default=has_default or is_optional,
                 singleton_owner=singleton_owner,
+                scope_owner=scope_owner,
                 validated_clean=validated_clean,
             )
     if not registrations:
@@ -629,6 +687,7 @@ def validate_dependency(
                 registration,
                 path,
                 singleton_owner=singleton_owner,
+                scope_owner=scope_owner,
                 validated_clean=validated_clean,
             )
         )

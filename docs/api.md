@@ -8,19 +8,23 @@ This page lists the public API intended for application code.
 from injex import Container, Module
 ```
 
-`Container(strict=False)` holds registrations and resolves dependencies. With
-`strict=True`, duplicate registrations for the same `(interface, name)` raise
-`DuplicateRegistrationException`.
+`Container(strict=False, scopes=None)` holds registrations and resolves
+dependencies. With `strict=True`, duplicate registrations for the same
+`(interface, name)` raise `DuplicateRegistrationException`. Passing
+`scopes=("session", "action")` declares ordered named scope levels (outer to
+inner) validated by `validate()` and enforced at runtime.
 
 ### Registration
 
 - `add_singleton(interface, implementation=None, *, factory=None, instance=..., name=None, provides=None)`
 - `add_transient(interface, implementation=None, *, factory=None, name=None, provides=None)`
-- `add_scoped(interface, implementation=None, *, factory=None, name=None, provides=None)`
+- `add_scoped(interface, implementation=None, *, factory=None, name=None, provides=None, scope=None)`
 - `add_singleton_factory(interface, factory, name=None, provides=None)`
 - `add_transient_factory(interface, factory, name=None, provides=None)`
-- `add_scoped_factory(interface, factory, name=None, provides=None)`
+- `add_scoped_factory(interface, factory, name=None, provides=None, scope=None)`
 - `add_instance(interface, instance, name=None, provides=None)`
+- `decorate(interface, decorator, *, name=None)` wraps an existing registration
+  in a decorator class or callable while preserving its lifestyle and scope.
 - `add_context(interface, name=None)` declares a per-scope value supplied via
   `scope(context={interface: value})`.
 - `register(interface, implementation=None, lifestyle="transient", name=None, provides=None)`
@@ -92,9 +96,10 @@ resolved without an override.
   fails.
 - `forbid_dependency(source, target, *, reason=None)` registers an architecture
   boundary rule checked by `validate()` (also available on `Module`).
-- `graph(fmt="text" | "mermaid" | "dot" | "json")` renders or serializes the
-  dependency graph. `injex.graph.from_json()` and `diff_graphs(old, new)`
-  compare snapshots in CI.
+- `graph(fmt="text" | "mermaid" | "dot" | "json" | "html")` renders or
+  serializes the dependency graph (`"html"` produces a standalone interactive
+  viewer). `injex.graph.from_json()` and `diff_graphs(old, new)` compare
+  snapshots in CI.
 - `explain(interface, name=None)` returns a human-readable resolution plan.
 - `trace()` returns a context manager (`with container.trace() as report:`) that
   records `TraceEvent` timings into a `TraceReport` (`slowest()`, `summary()`,
@@ -109,9 +114,11 @@ as the root container:
 - `resolve_all(interface, name=None)`
 - `await aresolve(interface, name=None)`
 - `await aresolve_all(interface, name=None)`
-- `scope(context=None)` / `create_scope(context=None)` / `ascope(context=None)`
-  opens a nested child scope that inherits parent context values, caches its
-  own scoped instances, and tears down its own resources independently on exit.
+- `scope(context=None, *, name=None)` / `create_scope(context=None, *, name=None)` /
+  `ascope(context=None, *, name=None)` opens a nested child scope that inherits
+  parent context values, caches its own scoped instances, and tears down its own
+  resources independently on exit. Passing `name="action"` binds the scope to a
+  named level registered via `add_scoped(..., scope="action")`.
 
 Use a scope for request, message, job, or command lifetimes. A scope is meant to
 be owned by one request/task — create one per request rather than sharing a
@@ -164,6 +171,12 @@ Importable from `injex`:
   Typer/Click commands.
 - `injex.ext.tasks`: `inject(container)` and `ainject(container)` for Celery,
   arq, taskiq, RQ, dramatiq, aiogram, and FastStream handlers.
+- `injex.ext.fastmcp`: `setup_fastmcp(mcp, container, validate=True)` and
+  `inject_tool(container)` for FastMCP tool servers (strips `Injected[T]` from
+  the tool JSON Schema).
+- `injex.ext.mypy`: optional mypy plugin (`plugins = ["injex.ext.mypy"]`) that
+  treats `Injected[T]` parameters on `@inject` / `@inject_tool` callables as
+  optional keyword-only arguments and allows `Protocol`/`ABC` in `resolve()`.
 - `injex.ext.pytest`: auto-registered pytest plugin providing `injex_scope`,
   `injex_isolated`, and `@pytest.mark.injex_override(...)`.
 - Web adapters with per-request scopes and `@inject` for `Injected[T]`
@@ -186,6 +199,7 @@ Importable from `injex`:
 - `PropertyInjectionException`
 - `ContextValueMissingException`
 - `DuplicateRegistrationException`
+- `ScopeMismatchException`
 - `UnmockedDependencyException`
 
 ### ServiceNotRegisteredException

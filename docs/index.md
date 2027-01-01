@@ -45,6 +45,10 @@ framework-sized dependency injection container.
   reproduce the hot-path resolve comparison.
 - [Recipes](./recipes.md): FastAPI composition root, worker job scope, CLI
   command wiring, and test override boundaries.
+- [Migrating from dishka](./migrating-from-dishka.md): concept mapping and
+  before/after examples for moving from `dishka` to Injex.
+- [Migrating from dependency-injector](./migrating-from-dependency-injector.md):
+  move from `DeclarativeContainer` / `Provide[...]` to typed auto-wiring.
 - [Migrating from a factories module](./migrating-from-factories.md): move a
   hand-written `factories.py` to Injex without changing application classes.
 - [Async resolution](./async.md): async factories, async resources with
