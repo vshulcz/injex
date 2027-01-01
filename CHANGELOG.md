@@ -7,6 +7,15 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+## [1.12.1] - 2027-01-01
+
+### Changed
+
+- Overhauled `README.md`, PyPI package metadata, landing page, social/benchmark
+  cards, `ROADMAP.md`, and `examples/README.md` with new runnable `1.12`
+  examples (`generics_and_lazy.py`, `ci_route_check.py`, `nested_scopes.py`).
+- Added validation test coverage for `@inject` property methods (#94).
+
 ## [1.12.0] - 2026-12-30
 
 ### Added
