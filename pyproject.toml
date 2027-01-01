@@ -36,6 +36,12 @@ flask = ["flask>=2.2"]
 aiohttp = ["aiohttp>=3.9"]
 quart = ["quart>=0.19"]
 sanic = ["sanic>=23.0"]
+aiogram = ["aiogram>=3.0"]
+faststream = ["faststream>=0.5"]
+taskiq = ["taskiq>=0.11"]
+celery = ["celery>=5.3"]
+fastmcp = ["fastmcp>=2.0.0"]
+mypy = ["mypy>=1.12"]
 
 [project.scripts]
 injex = "injex.cli:main"

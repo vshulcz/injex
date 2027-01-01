@@ -74,7 +74,7 @@ Most DI containers stop at resolving objects. Injex turns your dependency graph 
 
 - **Static graph & entrypoint checks** — `validate()`, `validate_entrypoints()`, and `injex check --routes module:app` catch missing registrations, missing type hints, cycles, captive scoped dependencies, dead registrations (`--root`), and broken route/CLI/worker parameters without constructing a single service.
 - **Architecture rules** — `container.forbid_dependency("myapp.domain", "myapp.infra")` (or `--forbid`) blocks cross-layer leaks in CI.
-- **Snapshots, diffs & explanations** — export graphs as `json`, `mermaid`, `dot`, or `text`, diff PRs with `injex diff`, inspect any service tree with `injex explain`, and run checks on every commit via `.pre-commit-hooks.yaml` (`id: injex-check`).
+- **Snapshots, diffs, HTML viewer & mypy plugin** — export graphs as `json`, `mermaid`, `dot`, `html` (self-contained interactive viewer), or `text`, diff PRs with `injex diff`, inspect any service tree with `injex explain`, type-check registrations with `injex.ext.mypy`, and run checks on every commit via `.pre-commit-hooks.yaml` (`id: injex-check`).
 
 ```bash
 injex check myapp.bootstrap:container \
@@ -185,10 +185,11 @@ Use `Injected[T]` consistently across web frameworks, CLIs, and background worke
 
 | Layer | Integration | Pattern |
 | --- | --- | --- |
-| **FastAPI** | `injex.ext.fastapi` | `setup_injex(app, container)` + decorator-free `Injected[T]` |
+| **FastAPI** | `injex.ext.fastapi` | `setup_injex(app, container)` + decorator-free `Injected[T]` (HTTP, WebSockets, nested `Depends`) |
 | **Starlette, Litestar, Flask, Quart, Sanic, aiohttp, Django** | `injex.ext.<framework>` | Per-request scope middleware + `@inject` for `Injected[T]` |
+| **FastMCP / MCP servers** | `injex.ext.fastmcp` | `setup_fastmcp(mcp, container, validate=True)` / `@inject_tool(container)` (strips `Injected[T]` from tool JSON Schema) |
 | **Typer / Click** | `injex.ext.cli` | `@wire(container)` + `Injected[T]` / `Inject()` |
-| **Celery, arq, taskiq, RQ, dramatiq, aiogram, FastStream** | `injex.ext.tasks` | `@inject(container)` / `@ainject(container)` + `Injected[T]` |
+| **aiogram, FastStream, Taskiq, Celery** | `injex.ext.<framework>` | Dedicated middleware/hook + `Injected[T]` (`injex.ext.tasks` for RQ/arq/dramatiq) |
 | **Any Python function** | Core `Container` | `container.call(fn, **overrides)` / `await container.acall(fn)` |
 | **Auto-discovery (optional)** | Core `Container` | `@injectable` + `container.scan(myapp.services)` |
 
@@ -210,6 +211,16 @@ Injex compiles and caches a flat creator per service graph. On the project bench
 | dependency-injector | `1.709 µs/op` | 5.1x slower |
 | lagom | `9.487 µs/op` | 28.5x slower |
 | punq | `56.982 µs/op` | 171x slower |
+
+Extended suite (`benchmarks/resolve_web_and_lifecycle.py`, Python 3.12.13 / macOS arm64; `fastapi 0.170.9`, `dishka 1.10.1`, `wireup 2.14.0`, `dependency-injector 4.49.1`):
+
+| Library | Async scope + teardown | FastAPI ASGI req | 50-svc DAG startup + validate | Peak memory (50-svc) |
+| --- | ---: | ---: | ---: | ---: |
+| **Injex** | **`4.56 µs/op`** | **`47.32 µs/op`** | **`1.07 ms`** | **`90.9 KiB`** |
+| dishka | `6.85 µs/op` | `60.29 µs/op` | `19.83 ms` | `388.9 KiB` |
+| Wireup | `5.12 µs/op` | `252.19 µs/op` | `24.20 ms` | `569.6 KiB` |
+| dependency-injector | — | — | `4.00 ms` | `98.9 KiB` |
+| FastAPI `Depends` | — | `96.72 µs/op` | — | — |
 
 Synthetic and graph-specific — measure your own app. Reproduce locally:
 
@@ -243,7 +254,8 @@ See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performa
 | Method | Purpose |
 | --- | --- |
 | `add_singleton/transient/scoped(T, Impl, factory=..., instance=..., provides=[...])` | Register a class, factory, generator resource, instance, closed/open `Generic[T]`, or `NewType` (`allow_multiple=True` for collections). |
-| `Module("name")` + `container.include(*mods)` | Compose modular wiring without shared runtime state. |
+| `Module("name", when=...)` + `container.include(*mods, when=...)` | Compose modular and conditional wiring without shared runtime state. |
+| `decorate(T, fn)` | Wrap an existing registration with middleware/decorators while preserving its lifestyle. |
 | `add_context(T)` | Declare per-scope context values supplied via `scope(context={T: value})`. |
 | `resolve(T)` / `resolve_all(T)` / `aresolve(T)` / `aresolve_all(T)` | Sync and async resolution (auto-injects `list[T]`, `Sequence[T]`, and lazy `Callable[[], T]` / `Callable[[], Awaitable[T]]`). |
 | `call(fn, **overrides)` / `acall(fn, **overrides)` | Invoke any function with its annotated dependencies injected. |

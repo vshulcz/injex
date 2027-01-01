@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol, TypeVar
 
 from injex.container import _extract_collection_element
 from injex.errors import ServiceNotRegisteredException
@@ -15,7 +15,14 @@ from injex.planning import (
     _normalize_dependency_type,
 )
 
+F = TypeVar("F", bound=Callable[..., Any])
 ScopeGetter = Callable[[tuple[Any, ...], dict[str, Any]], Any]
+
+
+class _InjectDecorator(Protocol):
+    """Callable protocol for decorator factories such as ``inject_tool(container)``."""
+
+    def __call__(self, func: F) -> F: ...
 
 
 def _resolve_sync(

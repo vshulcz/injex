@@ -130,6 +130,10 @@ class OverrideContext:
         self.container._invalidate_fast_creators()
 
 
+def _should_apply(when: bool | Callable[[], bool]) -> bool:
+    return bool(when()) if callable(when) else bool(when)
+
+
 class Module:
     """Reusable registration blueprint applied to one or more containers.
 
@@ -141,10 +145,16 @@ class Module:
         container = Container().include(db, register_billing)
     """
 
-    __slots__ = ("_steps", "name")
+    __slots__ = ("_steps", "name", "when")
 
-    def __init__(self, name: str | None = None) -> None:
+    def __init__(
+        self,
+        name: str | None = None,
+        *,
+        when: bool | Callable[[], bool] = True,
+    ) -> None:
         self.name = name
+        self.when = when
         self._steps: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
 
     def __repr__(self) -> str:
@@ -337,8 +347,12 @@ class Module:
     def scan(self, *sources: Any) -> Module:
         return self._record("scan", *sources)
 
-    def include(self, *registrars: Module | Callable[[Any], Any]) -> Module:
-        return self._record("include", *registrars)
+    def include(
+        self,
+        *registrars: Module | Callable[[Any], Any],
+        when: bool | Callable[[], bool] = True,
+    ) -> Module:
+        return self._record("include", *registrars, when=when)
 
     def mark_external(self, *interfaces: type | str, name: str | None = None) -> Module:
         return self._record("mark_external", *interfaces, name=name)
@@ -346,6 +360,20 @@ class Module:
     def forbid_dependency(self, source: str, target: str) -> Module:
         return self._record("forbid_dependency", source, target)
 
+    def decorate(
+        self,
+        interface: Any,
+        decorator: Any,
+        *,
+        name: str | None = None,
+        lifestyle: str | None = None,
+    ) -> Module:
+        return self._record(
+            "decorate", interface, decorator, name=name, lifestyle=lifestyle
+        )
+
     def apply(self, container: Any) -> None:
+        if not _should_apply(self.when):
+            return
         for method, args, kwargs in self._steps:
             getattr(container, method)(*args, **kwargs)

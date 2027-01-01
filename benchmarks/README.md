@@ -86,6 +86,30 @@ Latest local result (Python `3.13.5`, macOS arm64; `injex 1.5.0`, `wireup 2.11.3
 
 Same caveats as below: synthetic, one graph shape, not a universal ranking.
 
+## Web, async scoped teardown & startup benchmark
+
+`resolve_web_and_lifecycle.py` exercises four realistic shapes beyond a small sync graph:
+
+1. **Async per-request scope + async generator teardown**: open an async scope, resolve a use case whose two consumers share one `AsyncIterator[AsyncSession]` resource, close the scope and verify teardown.
+2. **FastAPI ASGI request overhead**: direct in-process ASGI calls (`GET /register`) with a per-request scoped `AsyncSession` and teardown, comparing `injex`, `dishka`, `wireup`, and native async FastAPI `Depends`.
+3. **50-service DAG startup + validation + first resolve**: register 10 singletons + 40 transients in a diamond DAG, validate the graph, and resolve the root.
+4. **Peak traced memory (`tracemalloc`)** during the 50-service DAG build and first resolve.
+
+```bash
+uv run --with fastapi --with dishka --with wireup --with dependency-injector \
+  python benchmarks/resolve_web_and_lifecycle.py
+```
+
+Latest local result (Python `3.12.13`, macOS arm64; `injex 1.13.0` dev, `fastapi 0.170.9`, `dishka 1.10.1`, `wireup 2.14.0`, `dependency-injector 4.49.1`):
+
+| Library | Async scope + teardown | FastAPI ASGI req | 50-svc startup + validate | Peak memory (50-svc) |
+| --- | ---: | ---: | ---: | ---: |
+| Injex | `4.56 µs/op` | `47.32 µs/op` | `1.07 ms` | `90.9 KiB` |
+| dishka | `6.85 µs/op` | `60.29 µs/op` | `19.83 ms` | `388.9 KiB` |
+| Wireup | `5.12 µs/op` | `252.19 µs/op` | `24.20 ms` | `569.6 KiB` |
+| dependency-injector | — | — | `4.00 ms` | `98.9 KiB` |
+| FastAPI `Depends` | — | `96.72 µs/op` | — | — |
+
 ## Interpretation
 
 This is not a universal DI ranking. It is a reproducible sanity check for one

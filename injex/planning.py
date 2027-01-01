@@ -43,9 +43,20 @@ def _extract_injected(annotation: Any) -> tuple[bool, Any, str | None]:
 
     Recognises ``Injected[T]`` as well as nested ``Named(...)`` metadata such as
     ``Injected[Annotated[T, Named("primary")]]`` or
-    ``Annotated[Injected[T], Named("primary")]``.
+    ``Annotated[Injected[T], Named("primary")]``, and ``Optional[Injected[T]]``
+    (including Python 3.10's implicit ``Optional`` wrapping for ``= None``
+    defaults).
     """
-    if get_origin(annotation) is Annotated:
+    origin = get_origin(annotation)
+    if origin in (Union, types.UnionType):
+        args = get_args(annotation)
+        if type(None) in args:
+            non_none = [arg for arg in args if arg is not type(None)]
+            if len(non_none) == 1:
+                is_inj, inner, name = _extract_injected(non_none[0])
+                if is_inj:
+                    return True, inner, name
+    if origin is Annotated:
         args = get_args(annotation)
         meta = args[1:]
         if any(isinstance(m, _InjectedMarker) for m in meta):
@@ -175,6 +186,11 @@ def _has_typevar(tp: Any) -> bool:
 def _substitute_typevars(tp: Any, typevar_map: dict[Any, Any]) -> Any:
     if not typevar_map:
         return tp
+    try:
+        if tp in typevar_map:
+            return typevar_map[tp]
+    except TypeError:
+        pass
     if isinstance(tp, TypeVar):
         return typevar_map.get(tp, tp)
     origin = get_origin(tp)

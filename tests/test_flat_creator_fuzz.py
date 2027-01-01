@@ -182,7 +182,7 @@ def test_flat_creator_singletons_are_shared_and_transients_are_fresh():
     assert s.a is not s.b
 
 
-def test_flat_creator_declines_factory_dependency():
+def test_flat_creator_inlines_transient_factory_dependency():
     class Config:
         pass
 
@@ -194,9 +194,28 @@ def test_flat_creator_declines_factory_dependency():
     c.add_transient_factory(Config, lambda: Config())
     c.add_transient(Service)
 
-    # A factory dependency is not flat-eligible; the graph must fall back and
-    # still resolve correctly.
-    assert c.resolve(Service).config.__class__ is Config
+    first = c.resolve(Service)
+    second = c.resolve(Service)
+    assert first.config.__class__ is Config
+    assert first.config is not second.config
+    assert c._registrations[(Service, None)][0].fast_creator.__name__ == "_flat"
+
+
+def test_flat_creator_declines_singleton_factory_dependency():
+    class Config:
+        pass
+
+    class Service:
+        def __init__(self, config: Config):
+            self.config = config
+
+    c = Container()
+    c.add_singleton_factory(Config, lambda: Config())
+    c.add_transient(Service)
+
+    first = c.resolve(Service)
+    second = c.resolve(Service)
+    assert first.config is second.config
     assert c._registrations[(Service, None)][0].fast_creator is None
 
 

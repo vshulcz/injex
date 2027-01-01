@@ -3,7 +3,6 @@ import unittest
 from abc import abstractmethod
 
 import injex
-import injex.container as container_module
 import injex.planning as planning
 from injex import (
     Container,
@@ -294,15 +293,17 @@ class TestCoverageEdges(unittest.TestCase):
             @abstractmethod
             def dependency(self) -> int: ...
 
-        original = container_module._cached_type_hints
+        from injex import _validate as validate_module
+
+        original = validate_module._cached_type_hints
 
         try:
-            container_module._cached_type_hints = lambda func: (_ for _ in ()).throw(
+            validate_module._cached_type_hints = lambda func: (_ for _ in ()).throw(
                 RuntimeError("bad property")
             )
             errors = container._validate_class(Service, (Service, None), [])
         finally:
-            container_module._cached_type_hints = original
+            validate_module._cached_type_hints = original
 
         self.assertIn("Cannot read type hints", errors[0].message)
 
@@ -312,14 +313,16 @@ class TestCoverageEdges(unittest.TestCase):
         def factory(value):
             return value
 
-        original = container_module._get_type_hints
+        from injex import _validate as validate_module
+
+        original = validate_module._get_type_hints
         try:
-            container_module._get_type_hints = lambda func: (_ for _ in ()).throw(
+            validate_module._get_type_hints = lambda func: (_ for _ in ()).throw(
                 RuntimeError("bad hints")
             )
             errors = container._validate_callable(factory, ("factory", None), [])
         finally:
-            container_module._get_type_hints = original
+            validate_module._get_type_hints = original
 
         self.assertIn("Missing type annotation", errors[0].message)
 

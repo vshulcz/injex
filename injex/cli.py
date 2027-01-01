@@ -133,6 +133,7 @@ def _serialize_error(error: ValidationError) -> dict[str, Any]:
         "name": error.name,
         "path": list(error.path),
         "message": error.message,
+        "hint": error.hint,
     }
 
 
@@ -191,6 +192,8 @@ def _check(
     print(f"FAIL: {spec} — {len(errors)} error(s):", file=sys.stderr)
     for error in errors:
         print(f"  - {error}", file=sys.stderr)
+        if error.hint:
+            print(f"    Hint: {error.hint}", file=sys.stderr)
     return 1
 
 
@@ -283,7 +286,7 @@ def main(argv: list[str] | None = None) -> int:
 
     graph = subcommands.add_parser(
         "graph",
-        help="Render the dependency graph as text, Mermaid, DOT, or JSON.",
+        help="Render the dependency graph as text, Mermaid, DOT, JSON, or HTML.",
     )
     graph.add_argument(
         "target",
@@ -291,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     graph.add_argument(
         "--format",
-        choices=("text", "mermaid", "dot", "json"),
+        choices=("text", "mermaid", "dot", "json", "html"),
         default="text",
         help="Output format (default: text).",
     )
