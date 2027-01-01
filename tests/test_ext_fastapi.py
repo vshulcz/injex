@@ -6,7 +6,7 @@ fastapi = pytest.importorskip("fastapi")
 from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from injex import Container  # noqa: E402
+from injex import Container, Injected  # noqa: E402
 from injex.ext.fastapi import Provide, setup_injex  # noqa: E402
 
 
@@ -200,3 +200,128 @@ def test_validate_entrypoints_catches_missing_fastapi_route_deps():
     labels = " ".join(str(err.service) for err in errors)
     assert "/v1/missing-injected" in labels
     assert "/v1/missing-provide" in labels
+
+
+def test_websocket_injected_and_scoped_teardown() -> None:
+    from fastapi import WebSocket
+
+    closed: list[str] = []
+
+    class WsSession:
+        def __init__(self, ws: WebSocket, settings: Settings) -> None:
+            self.path = ws.url.path
+            self.env = settings.name
+
+    def make_ws_session(ws: WebSocket, settings: Settings):
+        session = WsSession(ws, settings)
+        try:
+            yield session
+        finally:
+            closed.append(session.path)
+
+    container = Container()
+    container.add_singleton(Settings, Settings)
+    container.add_context(WebSocket)
+    container.add_scoped_factory(WsSession, make_ws_session)
+
+    app = FastAPI()
+
+    @app.websocket("/ws/echo")
+    async def ws_echo(ws: WebSocket, session: Injected[WsSession]) -> None:
+        await ws.accept()
+        msg = await ws.receive_text()
+        await ws.send_json({"echo": msg, "path": session.path, "env": session.env})
+        await ws.receive_text()
+
+    setup_injex(app, container)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/echo") as ws:
+        ws.send_text("hello")
+        data = ws.receive_json()
+        assert data == {"echo": "hello", "path": "/ws/echo", "env": "prod"}
+        assert closed == []
+        ws.send_text("bye")
+
+    assert closed == ["/ws/echo"]
+
+
+def test_nested_depends_with_injected_and_route_validation() -> None:
+    from typing import Annotated
+
+    from fastapi import Depends, Header
+
+    class AuthService:
+        def __init__(self, settings: Settings) -> None:
+            self.prefix = settings.name
+
+        def verify(self, token: str) -> str:
+            return f"{self.prefix}:{token}"
+
+    class MissingDep:
+        pass
+
+    async def get_principal(
+        auth: Injected[AuthService], x_token: str = Header(default="anon")
+    ) -> str:
+        return auth.verify(x_token)
+
+    async def get_broken(missing: Injected[MissingDep]) -> str:
+        return str(missing)
+
+    container = Container()
+    container.add_singleton(Settings, Settings)
+    container.add_scoped(AuthService, AuthService)
+
+    app = FastAPI()
+
+    @app.get("/me")
+    async def me(principal: Annotated[str, Depends(get_principal)]) -> dict[str, str]:
+        return {"principal": principal}
+
+    @app.get("/me-default")
+    async def me_default(principal: str = Depends(get_principal)) -> dict[str, str]:
+        return {"principal": principal}
+
+    setup_injex(app, container)
+
+    with TestClient(app) as client:
+        r1 = client.get("/me", headers={"x-token": "abc"})
+        assert r1.status_code == 200
+        assert r1.json() == {"principal": "prod:abc"}
+
+        r2 = client.get("/me-default", headers={"x-token": "xyz"})
+        assert r2.status_code == 200
+        assert r2.json() == {"principal": "prod:xyz"}
+
+    bad_app = FastAPI()
+
+    @bad_app.get("/broken")
+    async def broken(x: str = Depends(get_broken)) -> dict[str, str]:
+        return {"x": x}
+
+    setup_injex(bad_app, container, validate=False)
+    errors = container.validate_entrypoints(bad_app)
+    assert len(errors) == 1
+    assert "MissingDep" in str(errors[0])
+
+
+def test_setup_injex_validate_true_checks_routes_on_startup() -> None:
+    from injex.errors import ContainerValidationException
+
+    class Missing:
+        pass
+
+    container = Container()
+    app = FastAPI()
+
+    @app.get("/bad")
+    async def bad(m: Injected[Missing]) -> dict[str, str]:
+        return {"m": str(m)}
+
+    setup_injex(app, container, validate=True)
+
+    with (
+        pytest.raises(ContainerValidationException, match="Missing"),
+        TestClient(app),
+    ):
+        pass

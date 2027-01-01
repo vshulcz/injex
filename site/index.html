@@ -216,19 +216,19 @@ async def create(sku: str, use_case: Injected[CreateOrder]):
         <article>
           <span class="card-icon">05</span>
           <h3>Injected[T] everywhere</h3>
-          <p>Per-request scopes and <code>Injected[T]</code> across FastAPI,
-            Starlette, Litestar, Flask, Quart, Sanic, aiohttp, and Django, plus
-            Typer/Click (<code>@wire</code>) and Celery, arq, taskiq, RQ,
-            dramatiq, aiogram, and FastStream.</p>
+          <p>Per-request scopes and <code>Injected[T]</code> across FastAPI
+            (HTTP, WebSockets, nested <code>Depends</code>), Starlette, Litestar,
+            Flask, Quart, Sanic, aiohttp, Django, FastMCP, Typer/Click
+            (<code>@wire</code>), aiogram, FastStream, Taskiq, and Celery.</p>
         </article>
         <article>
           <span class="card-icon">06</span>
-          <h3>Modules, call() &amp; scan()</h3>
-          <p>Split large graphs with <code>Module("name")</code> +
-            <code>container.include()</code>, bind multiple interfaces via
-            <code>provides=[...]</code>, wire plain functions with
-            <code>call()</code> / <code>acall()</code>, or opt into
-            <code>@injectable</code> + <code>scan()</code>.</p>
+          <h3>Modules, decorate() &amp; mypy plugin</h3>
+          <p>Split graphs with conditional <code>Module("name", when=...)</code> +
+            <code>container.include()</code>, wrap services with
+            <code>decorate()</code>, inspect interactive
+            <code>graph("html")</code> views, and type-check bindings via
+            <code>injex.ext.mypy</code>.</p>
         </article>
       </section>
 
@@ -244,7 +244,13 @@ async def create(sku: str, use_case: Injected[CreateOrder]):
           <p>
             On the project service-graph benchmark (Python 3.13.5 / macOS arm64),
             Injex resolves in <strong>0.333 µs/op</strong> — 2.4× faster than
-            dishka and 5.1× faster than dependency-injector.
+            dishka and 5.1× faster than dependency-injector. On the extended
+            web &amp; lifecycle suite, Injex also leads async scoped teardown
+            (<strong>4.56 µs</strong>), FastAPI ASGI requests
+            (<strong>47.32 µs</strong> vs dishka 60.29 µs and FastAPI Depends
+            96.72 µs), 50-service DAG startup + validation
+            (<strong>1.07 ms</strong>), and peak memory
+            (<strong>90.9 KiB</strong>).
           </p>
           <div class="actions">
             <a href="./docs/performance.html">Performance notes</a>

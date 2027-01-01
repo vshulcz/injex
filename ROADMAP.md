@@ -5,11 +5,16 @@ CI-enforced graph contracts.
 
 ## Next
 
-- Ecosystem recipes and starter templates (FastAPI + SQLAlchemy, Litestar, worker pipelines).
-- IDE / mypy plugin exploration for static validation of `Container` registrations.
-- Expanded async and scoped benchmark suites against major Python DI containers.
+- Ecosystem recipes and starter templates (FastAPI + SQLAlchemy, Litestar, FastMCP, worker pipelines).
+- Expand `injex.ext.mypy` checks (cross-module container graph checks).
 
 ## Done
+
+- **1.13 (in progress):**
+  - FastAPI WebSocket + nested `Depends` + pure-ASGI `_InjexScopeMiddleware` fast-path (`47.3 µs/op`), `Container.decorate()` / `Module.decorate()`, actionable `ValidationError.hint`, interactive `graph("html")` viewer, `injex.ext.mypy` plugin.
+  - Dedicated adapters for `aiogram`, `faststream`, `taskiq`, `celery`, and `fastmcp` (`setup_fastmcp`, `inject_tool`, MCP tool validation).
+  - Conditional module inclusion (`Module(..., when=...)`, `Container.include(..., when=...)`) and PEP 695 `type Alias = ...` coverage.
+  - Direct generator resource fast-path, factory/resource flat-inlining, and DAG compilation/validation memoization (#1 across sync, async, scoped teardown, FastAPI ASGI, 50-service DAG startup, and peak memory benchmarks).
 
 - **1.12:**
   - Entrypoint and route validation: `validate_entrypoints()`, `validate(entrypoints=...)`,

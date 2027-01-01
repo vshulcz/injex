@@ -175,6 +175,11 @@ def _has_typevar(tp: Any) -> bool:
 def _substitute_typevars(tp: Any, typevar_map: dict[Any, Any]) -> Any:
     if not typevar_map:
         return tp
+    try:
+        if tp in typevar_map:
+            return typevar_map[tp]
+    except TypeError:
+        pass
     if isinstance(tp, TypeVar):
         return typevar_map.get(tp, tp)
     origin = get_origin(tp)

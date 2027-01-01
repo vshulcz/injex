@@ -12,7 +12,7 @@ from __future__ import annotations
 import inspect
 import operator
 from collections.abc import Callable, Iterable, Mapping
-from typing import Annotated, Any, get_args, get_origin
+from typing import Annotated, Any, cast, get_args, get_origin
 
 from .planning import Named, _extract_injected, _get_parameters, _get_type_hints
 
@@ -190,6 +190,20 @@ def collect_entrypoints(target: Any) -> list[tuple[str, Callable[..., Any]]]:
                 if sub_app is not None:
                     _visit(sub_app)
 
+        # FastMCP / MCP servers
+        tool_manager = getattr(obj, "_tool_manager", None)
+        mcp_tools = getattr(tool_manager, "_tools", None)
+        if not isinstance(mcp_tools, Mapping):
+            mcp_tools = getattr(obj, "_tools", None)
+        if isinstance(mcp_tools, Mapping):
+            matched = True
+            for tool_name, tool_obj in mcp_tools.items():
+                fn = getattr(tool_obj, "fn", None)
+                if not callable(fn) and callable(tool_obj):
+                    fn = tool_obj
+                if callable(fn):
+                    out.append((f"tool:{tool_name} ({_callable_label(fn)})", fn))
+
         # Single Click Command
         if not matched:
             cb = getattr(obj, "callback", None)
@@ -218,55 +232,86 @@ def collect_entrypoints(target: Any) -> list[tuple[str, Callable[..., Any]]]:
     return out
 
 
+def _extract_depends_callable(value: Any) -> Callable[..., Any] | None:
+    """Return the callable inside a FastAPI ``Depends(...)`` marker, if any."""
+    dep = getattr(value, "dependency", None)
+    if not callable(dep):
+        return None
+    if getattr(dep, "__injex_provide__", None) is not None:
+        return None
+    value_cls = type(value)
+    if value_cls.__name__ == "Depends" and "fastapi" in value_cls.__module__:
+        return cast(Callable[..., Any], dep)
+    return None
+
+
 def extract_entrypoint_dependencies(
     func: Callable[..., Any],
 ) -> list[tuple[str, Any, bool]]:
     """Return ``(param_name, dependency_type, has_default)`` for injected params.
 
     Recognises ``Injected[T]``, ``= Inject()``, and FastAPI ``Provide(T, name)``
-    (both as default value and inside ``Annotated[T, Provide(T, name)]``).
+    (both as default value and inside ``Annotated[T, Provide(T, name)]``), and
+    recursively inspects nested FastAPI ``Depends(callable)`` sub-dependencies.
     Unwraps decorated functions so ``@wire``, ``@inject``, ``@ainject``, and
     FastAPI ``setup_injex`` wrappers still expose their original annotations.
     """
-    target = inspect.unwrap(func)
-    try:
-        parameters = _get_parameters(target)
-    except (TypeError, ValueError):
-        return []
-    try:
-        type_hints = _get_type_hints(target)
-    except Exception:
-        type_hints = {}
-
     deps: list[tuple[str, Any, bool]] = []
-    for name, param in parameters:
-        hint = type_hints.get(name, param.annotation)
+    seen: set[int] = set()
 
-        is_injected, inner_type, dep_name = _extract_injected(hint)
-        if is_injected:
-            has_default = (
-                param.default != inspect.Parameter.empty
-                and not _is_inject_marker(param.default)
-            )
-            deps.append((name, _wrap_named(inner_type, dep_name), has_default))
-            continue
+    def _collect(fn: Callable[..., Any]) -> None:
+        target = inspect.unwrap(fn)
+        target_id = id(target)
+        if target_id in seen:
+            return
+        seen.add(target_id)
 
-        if _is_inject_marker(param.default):
-            deps.append((name, hint, False))
-            continue
+        try:
+            parameters = _get_parameters(target)
+        except (TypeError, ValueError):
+            return
+        try:
+            type_hints = _get_type_hints(target)
+        except Exception:
+            type_hints = {}
 
-        provide_from_default = _extract_provide_marker(param.default)
-        if provide_from_default is not None:
-            iface, dep_name = provide_from_default
-            deps.append((name, _wrap_named(iface, dep_name), False))
-            continue
+        for name, param in parameters:
+            hint = type_hints.get(name, param.annotation)
 
-        if get_origin(hint) is Annotated:
-            for meta in get_args(hint)[1:]:
-                provide_from_meta = _extract_provide_marker(meta)
-                if provide_from_meta is not None:
-                    iface, dep_name = provide_from_meta
-                    deps.append((name, _wrap_named(iface, dep_name), False))
-                    break
+            is_injected, inner_type, dep_name = _extract_injected(hint)
+            if is_injected:
+                has_default = (
+                    param.default != inspect.Parameter.empty
+                    and not _is_inject_marker(param.default)
+                )
+                deps.append((name, _wrap_named(inner_type, dep_name), has_default))
+                continue
 
+            if _is_inject_marker(param.default):
+                deps.append((name, hint, False))
+                continue
+
+            provide_from_default = _extract_provide_marker(param.default)
+            if provide_from_default is not None:
+                iface, dep_name = provide_from_default
+                deps.append((name, _wrap_named(iface, dep_name), False))
+                continue
+
+            sub_dep = _extract_depends_callable(param.default)
+            if sub_dep is not None:
+                _collect(sub_dep)
+                continue
+
+            if get_origin(hint) is Annotated:
+                for meta in get_args(hint)[1:]:
+                    provide_from_meta = _extract_provide_marker(meta)
+                    if provide_from_meta is not None:
+                        iface, dep_name = provide_from_meta
+                        deps.append((name, _wrap_named(iface, dep_name), False))
+                        break
+                    meta_sub_dep = _extract_depends_callable(meta)
+                    if meta_sub_dep is not None:
+                        _collect(meta_sub_dep)
+
+    _collect(func)
     return deps

@@ -92,6 +92,47 @@ class ValidationError:
     code: str = "validation_error"
     path: tuple[str, ...] = ()
 
+    @property
+    def hint(self) -> str:
+        """Actionable fix suggestion for common validation error codes."""
+        owner = _describe_service(self.service)
+        if self.code == "captive_dependency":
+            return (
+                f"Register {owner} as scoped or transient, "
+                "or pass per-scope data to its methods."
+            )
+        if self.code == "missing_dependency":
+            return (
+                "Register the missing type with add_singleton/add_scoped/"
+                "add_transient/add_context, or mark the parameter Optional."
+            )
+        if self.code == "cyclic_dependency":
+            return (
+                "Break the cycle with a Protocol, extract shared logic into a "
+                "third service, or inject a lazy Callable[[], T]."
+            )
+        if self.code == "missing_annotation":
+            return (
+                "Add a concrete type annotation to the parameter or provide a "
+                "default value."
+            )
+        if self.code == "forbidden_dependency":
+            return (
+                "Invert the dependency behind a Protocol in the allowed layer "
+                "or update forbid_dependency() rules."
+            )
+        if self.code == "unused_registration":
+            return (
+                "Remove the unused registration or pass roots=[...] that "
+                "include its consumers."
+            )
+        if self.code == "invalid_registration":
+            return (
+                "Ensure the registered implementation or factory has a valid, "
+                "inspectable signature."
+            )
+        return ""
+
     def __str__(self) -> str:
         service = _describe_service(self.service)
         if self.name is not None:
@@ -107,12 +148,9 @@ class ContainerValidationException(DIException):
             lines.append(f"- {error}")
             if error.path:
                 lines.append(f"  Path: {' -> '.join(error.path)}")
-            if error.code == "captive_dependency":
-                owner = _describe_service(error.service)
-                lines.append(
-                    f"  Hint: Register {owner} as scoped or transient, "
-                    "or pass per-scope data to its methods."
-                )
+            hint = error.hint
+            if hint:
+                lines.append(f"  Hint: {hint}")
         details = "\n".join(lines)
         super().__init__(
             f"Container validation failed with {len(errors)} error(s):\n{details}"

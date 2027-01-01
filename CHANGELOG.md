@@ -7,6 +7,52 @@ and this project uses semantic versioning.
 
 ## [Unreleased]
 
+### Added
+
+- **FastAPI parity & fast-path:** `setup_injex()` now rewrites `Injected[T]` on
+  `APIWebSocketRoute` handlers and inside nested `Depends(...)` sub-dependencies,
+  validates routes at lifespan startup (`validate=True`), and resolves async
+  `Injected[T]` routes directly through a pure ASGI `_InjexScopeMiddleware`
+  (`47.3 µs/op` per ASGI request with scoped async generator teardown).
+- **Decorators / middleware wrapping:** `Container.decorate(Interface, fn)` and
+  `Module.decorate(...)` wrap existing registrations (with inner-instance +
+  container dependency injection) while keeping the original registration's
+  lifestyle.
+- **Actionable validation hints:** `ValidationError.hint` with concrete fix
+  suggestions for missing registrations, captive scopes, cycles, and missing
+  annotations.
+- **Interactive HTML graph viewer:** `container.graph("html")` and
+  `injex graph --format html` generate a self-contained HTML viewer (search,
+  lifestyle filters, cycle/layer-violation highlighting, zero external CDN).
+- **Mypy plugin (`injex.ext.mypy`):** statically checks `Container`/`Module`
+  `add_*`/`register*` implementation compatibility against interfaces and
+  `Protocol`s.
+- **Dedicated worker, bot & MCP adapters:** `injex.ext.aiogram`,
+  `injex.ext.faststream`, `injex.ext.taskiq`, `injex.ext.celery`, and
+  `injex.ext.fastmcp` (`inject_tool`, `setup_fastmcp(..., validate=...)`, plus
+  MCP tool entrypoint discovery in `collect_entrypoints()`).
+- **Conditional module inclusion:** `Module(..., when=...)`,
+  `Container.include(..., when=...)`, and `Module.include(..., when=...)`
+  supporting `bool | Callable[[], bool]` evaluated at `include()` time.
+- **Extended benchmark suite:** `benchmarks/resolve_web_and_lifecycle.py`
+  measuring async scoped generator teardown, FastAPI ASGI request latency,
+  50-service diamond DAG startup + validation, and `tracemalloc` peak memory.
+
+### Changed
+
+- Decomposed `injex/container.py` into focused internal modules (`injex/_scope.py`,
+  `injex/_compile.py`, `injex/_validate.py`) without breaking public imports or
+  mypy fullnames.
+- Replaced per-request `contextmanager`/`asynccontextmanager` wrappers with
+  direct generator entry/exit on scope stacks and added scoped/transient factory
+  & generator inlining in `build_flat_creator` / `build_async_flat_creator`
+  (sync scope + teardown: `11.82 µs -> 3.06 µs`; async scope + teardown:
+  `9.28 µs -> 4.56 µs`).
+- Added DAG validation memoization (`validated_clean`), flat-creator node cap
+  (`_MAX_FLAT_NODES = 64`), and `build_fast_creator` memoization (50-service
+  diamond DAG startup + validate: `693 ms -> 1.07 ms`; peak memory:
+  `828.8 KiB -> 90.9 KiB`).
+
 ## [1.12.1] - 2027-01-01
 
 ### Changed

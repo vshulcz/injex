@@ -390,11 +390,23 @@ def find_unreachable_nodes(nodes: list[GraphNode], roots: list[str]) -> list[Gra
     return [node for node in nodes if node.label not in reachable]
 
 
+def to_html(nodes: list[GraphNode]) -> str:
+    """Render a self-contained interactive HTML dependency graph viewer.
+
+    Zero external CDN requests: embeds the JSON graph snapshot alongside a
+    lightweight SVG DAG layout with search, scope filters, and node inspection.
+    """
+    from ._graph_html import render_html
+
+    return render_html(to_json(nodes))
+
+
 _RENDERERS = {
     "text": to_text,
     "mermaid": to_mermaid,
     "dot": to_dot,
     "json": to_json,
+    "html": to_html,
 }
 
 
@@ -403,6 +415,7 @@ def render(nodes: list[GraphNode], fmt: str) -> str:
         renderer = _RENDERERS[fmt]
     except KeyError:
         raise ValueError(
-            f"unknown graph format {fmt!r}; use 'text', 'mermaid', 'dot', or 'json'"
+            f"unknown graph format {fmt!r}; "
+            "use 'text', 'mermaid', 'dot', 'json', or 'html'"
         ) from None
     return renderer(nodes)

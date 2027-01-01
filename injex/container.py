@@ -1,11 +1,10 @@
 import asyncio
-import builtins
 import difflib
 import inspect
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import contextmanager
 from typing import (
     Any,
     TypeVar,
@@ -15,11 +14,74 @@ from typing import (
     overload,
 )
 
-from .entrypoints import (
-    collect_entrypoints as _collect_entrypoints,
+from ._compile import (
+    _MISSING as _MISSING,
 )
-from .entrypoints import (
-    extract_entrypoint_dependencies as _extract_entrypoint_dependencies,
+from ._compile import (
+    _instance_key as _instance_key,
+)
+from ._compile import (
+    _NotFlat as _NotFlat,
+)
+from ._compile import (
+    build_async_flat_creator as _build_async_flat_creator_fn,
+)
+from ._compile import (
+    build_fast_creator as _build_fast_creator_fn,
+)
+from ._compile import (
+    build_flat_creator as _build_flat_creator_fn,
+)
+from ._compile import (
+    get_async_creator as _get_async_creator_fn,
+)
+from ._compile import (
+    get_fast_creator as _get_fast_creator_fn,
+)
+from ._scope import (
+    AsyncScope as AsyncScope,
+)
+from ._scope import (
+    Scope as Scope,
+)
+from ._scope import (
+    _raise_teardown_errors as _raise_teardown_errors,
+)
+from ._scope import (
+    _ResilientAsyncStack as _ResilientAsyncStack,
+)
+from ._scope import (
+    _ResilientSyncStack as _ResilientSyncStack,
+)
+from ._validate import (
+    _format_generic_alias as _format_generic_alias,
+)
+from ._validate import (
+    _substitute_dependency_plan as _substitute_dependency_plan,
+)
+from ._validate import (
+    build_graph_nodes as _build_graph_nodes_fn,
+)
+from ._validate import (
+    get_validation_key as _get_validation_key_fn,
+)
+from ._validate import (
+    validate_callable as _validate_callable_fn,
+)
+from ._validate import (
+    validate_class as _validate_class_fn,
+)
+from ._validate import (
+    validate_container as _validate_container_fn,
+)
+from ._validate import (
+    validate_dependency as _validate_dependency_fn,
+)
+from ._validate import (
+    validate_entrypoints as _validate_entrypoints_fn,
+)
+from ._validate import (
+    validate_registration as _validate_registration_fn,
 )
 from .errors import (
     AsyncResolutionRequiredException,
@@ -41,30 +103,16 @@ from .graph import (
 from .graph import (
     explain_graph as _explain_graph,
 )
-from .graph import (
-    find_forbidden_dependencies as _find_forbidden_dependencies,
-)
-from .graph import (
-    find_unreachable_nodes as _find_unreachable_nodes,
-)
 from .graph import render as _render_graph
 from .planning import (
-    _cached_injected_properties,
     _cached_property_dependencies,
-    _cached_type_hints,
     _DependencyPlan,
     _extract_lazy_factory,
     _FactoryPlan,
     _get_callable_plan,
-    _get_parameters,
-    _get_type_hints,
-    _has_typevar,
     _make_constant_creator,
-    _make_fast_raw_creator,
-    _none_creator,
     _normalize_dependency_type,
     _ServicePlan,
-    _substitute_typevars,
 )
 from .registry import (
     _SCAN_ATTR,
@@ -75,8 +123,6 @@ from .registry import (
     RegistrationType,
 )
 from .trace import TraceEvent, TraceReport
-
-_MISSING = object()
 
 
 def _unwrap_generic_class(cls_or_alias: Any) -> tuple[Any, dict[Any, Any] | None]:
@@ -92,36 +138,6 @@ def _unwrap_generic_class(cls_or_alias: Any) -> tuple[Any, dict[Any, Any] | None
             return origin, dict(zip(params, args, strict=True))
         return origin, None
     return cls_or_alias, None
-
-
-def _substitute_dependency_plan(
-    dep: _DependencyPlan, typevar_map: dict[Any, Any]
-) -> _DependencyPlan:
-    new_type = _substitute_typevars(dep.dependency_type, typevar_map)
-    if new_type is dep.dependency_type:
-        return dep
-    new_key = (
-        (new_type, dep.dependency_key[1]) if dep.dependency_key is not None else None
-    )
-    return _DependencyPlan(
-        name=dep.name,
-        dependency_type=new_type,
-        dependency_key=new_key,
-        is_optional=dep.is_optional,
-        has_default=dep.has_default,
-        default=dep.default,
-        inject_container=dep.inject_container,
-    )
-
-
-def _instance_key(
-    key: tuple[type | str, str | None], registration: Registration
-) -> Any:
-    return (
-        registration.cache_key
-        if registration.cache_key is not None
-        else (key, registration)
-    )
 
 
 def _normalize_provides(provides: type | Iterable[type] | None) -> list[type]:
@@ -140,18 +156,6 @@ _COLLECTION_PREFIXES = (
     "typing.Sequence[",
     "collections.abc.Sequence[",
 )
-
-
-def _format_generic_alias(tp: Any) -> str | None:
-    origin = get_origin(tp)
-    if origin is None:
-        return None
-    args = get_args(tp)
-    origin_name = getattr(origin, "__name__", None)
-    if not origin_name or not args:
-        return None
-    arg_names = [getattr(arg, "__name__", str(arg)) for arg in args]
-    return f"{origin_name}[{', '.join(arg_names)}]"
 
 
 def _extract_collection_element(dependency_type: Any) -> Any | None:
@@ -186,353 +190,13 @@ def _ensure_valid_lifestyle(lifestyle: str) -> None:
 T = TypeVar("T")
 
 
-class _NotFlat(Exception):
-    """Raised internally when a graph cannot be compiled to a flat creator."""
-
-
-def _raise_teardown_errors(errors: list[BaseException]) -> None:
-    if not errors:
-        return
-    if len(errors) == 1:
-        raise errors[0]
-    exc_group_cls: Any = getattr(builtins, "ExceptionGroup", None)
-    base_exc_group_cls: Any = getattr(builtins, "BaseExceptionGroup", None)
-    if exc_group_cls is not None and all(isinstance(err, Exception) for err in errors):
-        raise exc_group_cls("Multiple errors during resource teardown", errors)
-    if base_exc_group_cls is not None:
-        raise base_exc_group_cls("Multiple errors during resource teardown", errors)
-    raise errors[-1] from errors[0]
-
-
-class _ResilientSyncStack:
-    """LIFO sync context stack that finalizes every resource even if one raises."""
-
-    __slots__ = ("_cms",)
-
-    def __init__(self) -> None:
-        self._cms: list[Any] = []
-
-    def enter_context(self, cm: Any) -> Any:
-        result = cm.__enter__()
-        self._cms.append(cm)
-        return result
-
-    def _exit_collecting(
-        self, exc_type: Any, exc: Any, traceback: Any
-    ) -> tuple[bool, list[BaseException]]:
-        errors: list[BaseException] = []
-        suppressed = False
-        cur_type, cur_exc, cur_tb = exc_type, exc, traceback
-        while self._cms:
-            cm = self._cms.pop()
-            try:
-                if cm.__exit__(cur_type, cur_exc, cur_tb):
-                    suppressed = True
-                    cur_type = cur_exc = cur_tb = None
-            except BaseException as err:
-                errors.append(err)
-        return suppressed, errors
-
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
-        suppressed, errors = self._exit_collecting(exc_type, exc, traceback)
-        _raise_teardown_errors(errors)
-        return suppressed or None
-
-    def close(self) -> None:
-        self.__exit__(None, None, None)
-
-
-class _ResilientAsyncStack:
-    """LIFO async/sync stack that finalizes every resource even if one raises."""
-
-    __slots__ = ("_entries",)
-
-    def __init__(self) -> None:
-        self._entries: list[tuple[bool, Any]] = []
-
-    def enter_context(self, cm: Any) -> Any:
-        result = cm.__enter__()
-        self._entries.append((False, cm))
-        return result
-
-    async def enter_async_context(self, cm: Any) -> Any:
-        result = await cm.__aenter__()
-        self._entries.append((True, cm))
-        return result
-
-    async def _aexit_collecting(
-        self, exc_type: Any, exc: Any, traceback: Any
-    ) -> tuple[bool, list[BaseException]]:
-        errors: list[BaseException] = []
-        suppressed = False
-        cur_type, cur_exc, cur_tb = exc_type, exc, traceback
-        while self._entries:
-            is_async, cm = self._entries.pop()
-            try:
-                if is_async:
-                    did_suppress = await cm.__aexit__(cur_type, cur_exc, cur_tb)
-                else:
-                    did_suppress = cm.__exit__(cur_type, cur_exc, cur_tb)
-                if did_suppress:
-                    suppressed = True
-                    cur_type = cur_exc = cur_tb = None
-            except BaseException as err:
-                errors.append(err)
-        return suppressed, errors
-
-    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
-        suppressed, errors = await self._aexit_collecting(exc_type, exc, traceback)
-        _raise_teardown_errors(errors)
-        return suppressed or None
-
-    async def aclose(self) -> None:
-        await self.__aexit__(None, None, None)
-
-
-class Scope:
-    __slots__ = (
-        "_async_stack",
-        "_context",
-        "_scoped_instances",
-        "_stack",
-        "container",
-    )
-
-    def __init__(self, container: "Container", context: dict[Any, Any] | None = None):
-        self.container = container
-        self._scoped_instances: dict[Any, Any] = {}
-        # Per-scope values supplied by the caller (e.g. the request), read by
-        # dependencies registered with add_context().
-        self._context: dict[Any, Any] = context or {}
-        # Created lazily so a scope that opens no resources (the common request
-        # scope) pays nothing for the teardown stacks.
-        self._stack: _ResilientSyncStack | None = None
-        self._async_stack: _ResilientAsyncStack | None = None
-
-    def __enter__(self) -> "Scope":
-        return self
-
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
-        # Finalize sync resources (LIFO) with exception context, then drop
-        # per-scope instances.
-        try:
-            if self._stack is not None:
-                return self._stack.__exit__(exc_type, exc, traceback)
-            return None
-        finally:
-            self._scoped_instances.clear()
-
-    async def __aenter__(self) -> "Scope":
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
-        try:
-            suppressed = False
-            errors: list[BaseException] = []
-            if self._async_stack is not None:
-                (
-                    async_suppressed,
-                    async_errors,
-                ) = await self._async_stack._aexit_collecting(exc_type, exc, traceback)
-                suppressed = suppressed or async_suppressed
-                errors.extend(async_errors)
-            if self._stack is not None:
-                sync_suppressed, sync_errors = self._stack._exit_collecting(
-                    exc_type, exc, traceback
-                )
-                suppressed = suppressed or sync_suppressed
-                errors.extend(sync_errors)
-            _raise_teardown_errors(errors)
-            return suppressed or None
-        finally:
-            self._scoped_instances.clear()
-
-    def _ensure_stack(self) -> _ResilientSyncStack:
-        if self._stack is None:
-            self._stack = _ResilientSyncStack()
-        return self._stack
-
-    def _ensure_async_stack(self) -> _ResilientAsyncStack:
-        if self._async_stack is None:
-            self._async_stack = _ResilientAsyncStack()
-        return self._async_stack
-
-    def scope(self, context: dict[Any, Any] | None = None) -> "Scope":
-        """Open a nested child scope inheriting this scope's context values.
-
-        Values in ``context`` override parent keys for the child scope without
-        mutating the parent. Scoped services and resources in the child are
-        isolated and finalized when the child exits.
-        """
-        merged = {**self._context, **context} if context else dict(self._context)
-        return Scope(self.container, merged)
-
-    def create_scope(self, context: dict[Any, Any] | None = None) -> "Scope":
-        """Alias for :meth:`scope`."""
-        return self.scope(context)
-
-    def ascope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
-        """Open a nested async child scope inheriting this scope's context."""
-        merged = {**self._context, **context} if context else dict(self._context)
-        return AsyncScope(self.container, merged)
-
-    @overload
-    def resolve(self, interface: type[T], name: str | None = None) -> T: ...
-    @overload
-    def resolve(self, interface: str, name: str | None = None) -> Any: ...
-    def resolve(self, interface: type | str, name: str | None = None) -> Any:
-        """Resolve one service from this scope."""
-        container = self.container
-        if name is None:
-            # A noscope creator only exists for graphs with no scoped services,
-            # so it is safe to use inside a scope too (nothing is per-scope).
-            try:
-                creator = container._noscope_creators[interface]
-            except KeyError:
-                creator = container._prime_noscope_creator(interface)
-            if creator is not None:
-                return creator(None)
-            # Graph needs a scope: run the compiled scope-aware creator with this
-            # scope (scoped instances cache in it) instead of the interpreted walk.
-            try:
-                scope_creator = container._scope_creators[interface]
-            except KeyError:
-                scope_creator = container._prime_scope_creator(interface)
-            if scope_creator is not None:
-                return scope_creator(self)
-        return container._resolve_one(interface, self, name)
-
-    @overload
-    def resolve_all(self, interface: type[T], name: str | None = None) -> list[T]: ...
-    @overload
-    def resolve_all(self, interface: str, name: str | None = None) -> list[Any]: ...
-    def resolve_all(self, interface: type | str, name: str | None = None) -> list[Any]:
-        """Resolve all unnamed implementations registered for a type."""
-        return self.container._resolve_in_scope(interface, self, name)
-
-    @overload
-    async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
-    @overload
-    async def aresolve(self, interface: str, name: str | None = None) -> Any: ...
-    async def aresolve(self, interface: type | str, name: str | None = None) -> Any:
-        """Resolve one service asynchronously from this scope."""
-        container = self.container
-        if name is None:
-            try:
-                creator = container._noscope_creators[interface]
-            except KeyError:
-                creator = container._prime_noscope_creator(interface)
-            if creator is not None:
-                return creator(None)
-        acreator = container._get_async_creator(interface, name)
-        if acreator is not None:
-            return await acreator[0](self)
-        return await container._aresolve_one(interface, self, name, set())  # type: ignore[arg-type]
-
-    @overload
-    async def aresolve_all(
-        self, interface: type[T], name: str | None = None
-    ) -> list[T]: ...
-    @overload
-    async def aresolve_all(
-        self, interface: str, name: str | None = None
-    ) -> list[Any]: ...
-    async def aresolve_all(
-        self, interface: type | str, name: str | None = None
-    ) -> list[Any]:
-        """Resolve all implementations registered for a type asynchronously."""
-        return await self.container._aresolve_all(interface, self, name, set())  # type: ignore[arg-type]
-
-
-class AsyncScope:
-    """Async resolution scope. Async resources opened inside it are finalized
-    (LIFO) when the scope exits."""
-
-    __slots__ = ("_context", "_scoped_instances", "_stack", "container")
-
-    def __init__(self, container: "Container", context: dict[Any, Any] | None = None):
-        self.container = container
-        self._scoped_instances: dict[Any, Any] = {}
-        self._context: dict[Any, Any] = context or {}
-        # Created lazily: a scope that opens no async resources pays nothing.
-        self._stack: _ResilientAsyncStack | None = None
-
-    async def __aenter__(self) -> "AsyncScope":
-        return self
-
-    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> bool | None:
-        try:
-            if self._stack is not None:
-                return await self._stack.__aexit__(exc_type, exc, traceback)
-            return None
-        finally:
-            self._scoped_instances.clear()
-
-    def _ensure_stack(self) -> _ResilientAsyncStack:
-        if self._stack is None:
-            self._stack = _ResilientAsyncStack()
-        return self._stack
-
-    def _ensure_async_stack(self) -> _ResilientAsyncStack:
-        return self._ensure_stack()
-
-    def ascope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
-        """Open a nested async child scope inheriting this scope's context.
-
-        Values in ``context`` override parent keys for the child scope without
-        mutating the parent. Scoped services and async resources in the child
-        are isolated and finalized when the child exits.
-        """
-        merged = {**self._context, **context} if context else dict(self._context)
-        return AsyncScope(self.container, merged)
-
-    def scope(self, context: dict[Any, Any] | None = None) -> "AsyncScope":
-        """Alias for :meth:`ascope`."""
-        return self.ascope(context)
-
-    @overload
-    async def aresolve(self, interface: type[T], name: str | None = None) -> T: ...
-    @overload
-    async def aresolve(self, interface: str, name: str | None = None) -> Any: ...
-    async def aresolve(self, interface: type | str, name: str | None = None) -> Any:
-        """Resolve one service from this async scope (awaits async factories)."""
-        container = self.container
-        if name is None:
-            # A compiled noscope creator only exists for a graph with no
-            # factories at all (see _build_fast_creator), so it can contain no
-            # async work — resolve it directly and skip the coroutine walk.
-            try:
-                creator = container._noscope_creators[interface]
-            except KeyError:
-                creator = container._prime_noscope_creator(interface)
-            if creator is not None:
-                return creator(None)
-        acreator = container._get_async_creator(interface, name)
-        if acreator is not None:
-            return await acreator[0](self)
-        return await container._aresolve_one(interface, self, name, set())
-
-    @overload
-    async def aresolve_all(
-        self, interface: type[T], name: str | None = None
-    ) -> list[T]: ...
-    @overload
-    async def aresolve_all(
-        self, interface: str, name: str | None = None
-    ) -> list[Any]: ...
-    async def aresolve_all(
-        self, interface: type | str, name: str | None = None
-    ) -> list[Any]:
-        """Resolve all implementations registered for a type asynchronously."""
-        return await self.container._aresolve_all(interface, self, name, set())
-
-
 class Container:
     __slots__ = (
         "_async_creators",
         "_async_inflight",
         "_async_resource_keys",
         "_async_stack",
+        "_decorate_counter",
         "_externals",
         "_forbidden_rules",
         "_noscope_creators",
@@ -552,6 +216,7 @@ class Container:
 
     def __init__(self, *, strict: bool = False) -> None:
         self._strict = strict
+        self._decorate_counter = 0
         self._externals: set[tuple[type | str, str | None]] = set()
         self._forbidden_rules: list[ForbiddenRule] = []
         self._trace_report: TraceReport | None = None
@@ -695,10 +360,15 @@ class Container:
         self._invalidate_fast_creators()
 
     def include(
-        self, *registrars: Module | Callable[["Container"], Any]
+        self,
+        *registrars: Module | Callable[["Container"], Any],
+        when: bool | Callable[[], bool] = True,
     ) -> "Container":
         """Apply one or more :class:`Module` instances or registrar functions
-        ``(container) -> None`` to this container. Returns ``self``."""
+        ``(container) -> None`` to this container. Skips all registrars when
+        ``when`` evaluates to ``False``. Returns ``self``."""
+        if not (bool(when()) if callable(when) else bool(when)):
+            return self
         for registrar in registrars:
             if isinstance(registrar, Module):
                 registrar.apply(self)
@@ -1230,200 +900,35 @@ class Container:
         *,
         roots: Iterable[type | str] | None = None,
         forbidden_rules: Iterable[ForbiddenRule] = (),
-        entrypoints: Iterable[Any] = (),
+        entrypoints: Any = (),
     ) -> list[ValidationError]:
         """Validate registered dependency graphs without creating service instances."""
-        errors: list[ValidationError] = []
-        seen: set[tuple[Any, str | None, str]] = set()
-        for key, registrations in self._registrations.items():
-            for registration in registrations:
-                for error in self._validate_registration(key, registration, []):
-                    # A shared dependency is reached from several roots; report
-                    # each distinct problem once (ignoring the path detail, so
-                    # the same missing binding isn't listed once per route).
-                    marker = (error.service, error.name, error.message)
-                    if marker not in seen:
-                        seen.add(marker)
-                        errors.append(error)
-
-        entrypoint_list = list(entrypoints)
-        if entrypoint_list:
-            for error in self.validate_entrypoints(*entrypoint_list):
-                marker = (error.service, error.name, error.message)
-                if marker not in seen:
-                    seen.add(marker)
-                    errors.append(error)
-
-        all_rules = [*self._forbidden_rules, *forbidden_rules]
-        nodes: list[GraphNode] | None = None
-        if all_rules:
-            nodes = self._build_graph_nodes()
-            for violation in _find_forbidden_dependencies(nodes, all_rules):
-                chain = " -> ".join(violation.path)
-                rule = violation.rule
-                message = (
-                    f"Forbidden dependency '{rule.source}' -> '{rule.target}': {chain}."
-                )
-                if rule.reason:
-                    message += f" ({rule.reason})"
-                errors.append(
-                    ValidationError(
-                        service=violation.path[0],
-                        name=None,
-                        message=message,
-                        code="forbidden_dependency",
-                        path=violation.path,
-                    )
-                )
-
-        if roots is not None:
-            if nodes is None:
-                nodes = self._build_graph_nodes()
-            root_labels = [
-                r if isinstance(r, str) else _describe_service(r) for r in roots
-            ]
-            seen_unused: set[str] = set()
-            for node in _find_unreachable_nodes(nodes, root_labels):
-                if node.label in seen_unused:
-                    continue
-                seen_unused.add(node.label)
-                errors.append(
-                    ValidationError(
-                        service=node.label,
-                        name=None,
-                        message=(
-                            f"Registration '{node.label}' is unreachable from "
-                            f"roots: {', '.join(root_labels)}."
-                        ),
-                        code="unused_registration",
-                    )
-                )
-
-        return errors
+        return _validate_container_fn(
+            self,
+            roots=roots,
+            forbidden_rules=forbidden_rules,
+            entrypoints=entrypoints,
+        )
 
     def validate_entrypoints(self, *targets: Any) -> list[ValidationError]:
         """Validate ``Injected[T]``, ``Provide(T)``, and ``Inject()`` parameters
         on route handlers, CLI commands, tasks, or apps without instantiating services.
         """
-        errors: list[ValidationError] = []
-        seen: set[tuple[Any, str | None, str]] = set()
-        for target in targets:
-            for label, func in _collect_entrypoints(target):
-                source_key: tuple[type | str, str | None] = (label, None)
-                path: list[tuple[type | str, str | None]] = [source_key]
-                for (
-                    param_name,
-                    dep_type,
-                    has_default,
-                ) in _extract_entrypoint_dependencies(func):
-                    if dep_type == inspect.Parameter.empty:
-                        err = ValidationError(
-                            label,
-                            None,
-                            f"Missing type annotation for dependency '{param_name}'.",
-                            code="missing_annotation",
-                            path=(label,),
-                        )
-                        marker = (err.service, err.name, err.message)
-                        if marker not in seen:
-                            seen.add(marker)
-                            errors.append(err)
-                        continue
-                    for error in self._validate_dependency(
-                        dep_type,
-                        source_key,
-                        path,
-                        param_name,
-                        has_default=has_default,
-                    ):
-                        marker = (error.service, error.name, error.message)
-                        if marker not in seen:
-                            seen.add(marker)
-                            errors.append(error)
-        return errors
+        return _validate_entrypoints_fn(self, *targets)
 
-    def assert_valid(self, *, roots: Iterable[type | str] | None = None) -> None:
+    def assert_valid(
+        self,
+        *,
+        roots: Iterable[type | str] | None = None,
+        entrypoints: Any = None,
+    ) -> None:
         """Raise ContainerValidationException when any registration is invalid."""
-        errors = self.validate(roots=roots)
+        errors = self.validate(roots=roots, entrypoints=entrypoints)
         if errors:
             raise ContainerValidationException(errors)
 
     def _build_graph_nodes(self) -> list[GraphNode]:
-        nodes: list[GraphNode] = []
-        for (interface, name), registrations in self._registrations.items():
-            for registration in registrations:
-                label = _describe_service(interface)
-                if name is not None:
-                    label += f" named '{name}'"
-
-                if (
-                    registration.kind == RegistrationType.SERVICE
-                    and registration.implementation is not None
-                ):
-                    service_plan = self._get_service_plan(registration)
-                    plan_deps = (
-                        *service_plan.dependencies,
-                        *service_plan.property_dependencies,
-                    )
-                    module_name = getattr(registration.implementation, "__module__", "")
-                elif (
-                    registration.kind == RegistrationType.FACTORY
-                    and registration.factory is not None
-                ):
-                    plan_deps = self._get_factory_plan(registration).dependencies
-                    module_name = getattr(registration.factory, "__module__", "")
-                elif (
-                    registration.kind == RegistrationType.INSTANCE
-                    and registration.instance is not None
-                ):
-                    plan_deps = ()
-                    module_name = getattr(type(registration.instance), "__module__", "")
-                else:
-                    plan_deps = ()
-                    module_name = getattr(interface, "__module__", "")
-
-                deps: list[tuple[str, bool, bool]] = []
-                for dep in plan_deps:
-                    if (
-                        dep.inject_container
-                        or dep.dependency_type is inspect.Parameter.empty
-                    ):
-                        continue
-                    dep_name = dep.dependency_key[1] if dep.dependency_key else None
-                    base_key = self._get_validation_key(dep.dependency_type, dep_name)
-                    registered = (base_key[0], dep_name) in self._registrations
-                    dep_target: Any = base_key[0] if registered else dep.dependency_type
-                    if not registered:
-                        collection_key = self._resolve_collection_key(
-                            dep.dependency_type, dep_name
-                        )
-                        if collection_key is not None:
-                            registered = True
-                            dep_target = collection_key[0]
-                    dep_label = _describe_service(dep_target)
-                    if dep_name is not None:
-                        dep_label += f" named '{dep_name}'"
-                    deps.append(
-                        (dep_label, registered, dep.is_optional or dep.has_default)
-                    )
-
-                if registration.kind == RegistrationType.INSTANCE:
-                    kind = "instance"
-                elif registration.kind == RegistrationType.CONTEXT:
-                    kind = "context"
-                else:
-                    kind = registration.lifestyle
-                nodes.append(
-                    GraphNode(
-                        label=label,
-                        kind=kind,
-                        deps=tuple(deps),
-                        module=module_name,
-                        is_async=registration.is_async,
-                        is_resource=registration.is_resource,
-                    )
-                )
-        return nodes
+        return _build_graph_nodes_fn(self)
 
     def graph(self, fmt: str = "text") -> str:
         """Render the registered dependency graph without constructing anything.
@@ -1495,108 +1000,9 @@ class Container:
         path: list[tuple[type | str, str | None]],
         singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
-        if singleton_owner is not None:
-            captive_kind: str | None = None
-            if registration.kind == RegistrationType.CONTEXT:
-                captive_kind = "context"
-            elif registration.lifestyle == LifeStyle.SCOPED:
-                captive_kind = "scoped"
-            elif (
-                registration.is_sync_resource or registration.is_resource
-            ) and registration.lifestyle != LifeStyle.SINGLETON:
-                captive_kind = f"{registration.lifestyle} resource"
-            if captive_kind is not None:
-                owner_name = _describe_service(singleton_owner[0])
-                dep_name = _describe_service(key[0])
-                if key[1] is not None:
-                    dep_name += f" named '{key[1]}'"
-                chain_items = tuple(_describe_service(item[0]) for item in (*path, key))
-                chain = " -> ".join(chain_items)
-                return [
-                    ValidationError(
-                        singleton_owner[0],
-                        singleton_owner[1],
-                        f"Singleton {owner_name} depends on {captive_kind} "
-                        f"dependency {dep_name}.",
-                        detail=(
-                            f" Resolution path: {chain}. Register {owner_name} "
-                            "as scoped or transient, or pass per-scope data to "
-                            "its methods."
-                        ),
-                        code="captive_dependency",
-                        path=chain_items,
-                    )
-                ]
-
-        # Instances are already built; context values are supplied per-scope by
-        # the caller. Both are leaves with nothing to validate.
-        if registration.kind in (RegistrationType.INSTANCE, RegistrationType.CONTEXT):
-            return []
-
-        if key in path:
-            cycle = [*path, key]
-            cycle_items = tuple(_describe_service(item[0]) for item in cycle)
-            return [
-                ValidationError(
-                    key[0],
-                    key[1],
-                    "Cyclic dependency detected: " + " -> ".join(cycle_items) + ".",
-                    code="cyclic_dependency",
-                    path=cycle_items,
-                )
-            ]
-
-        next_singleton_owner = (
-            key if registration.lifestyle == LifeStyle.SINGLETON else singleton_owner
+        return _validate_registration_fn(
+            self, key, registration, path, singleton_owner=singleton_owner
         )
-
-        if registration.kind == RegistrationType.SERVICE:
-            if registration.implementation is None:
-                return [
-                    ValidationError(
-                        key[0],
-                        key[1],
-                        "Service registration has no implementation.",
-                        code="invalid_registration",
-                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
-                    )
-                ]
-            return self._validate_class(
-                registration.implementation,
-                key,
-                [*path, key],
-                singleton_owner=next_singleton_owner,
-                typevar_map=registration.typevar_map,
-            )
-
-        if registration.kind == RegistrationType.FACTORY:
-            if registration.factory is None:
-                return [
-                    ValidationError(
-                        key[0],
-                        key[1],
-                        "Factory registration is empty.",
-                        code="invalid_registration",
-                        path=tuple(_describe_service(item[0]) for item in (*path, key)),
-                    )
-                ]
-            return self._validate_callable(
-                registration.factory,
-                key,
-                [*path, key],
-                singleton_owner=next_singleton_owner,
-                typevar_map=registration.typevar_map,
-            )
-
-        return [
-            ValidationError(
-                key[0],
-                key[1],
-                "Registration kind is not supported.",
-                code="invalid_registration",
-                path=tuple(_describe_service(item[0]) for item in (*path, key)),
-            )
-        ]
 
     def _validate_class(
         self,
@@ -1606,60 +1012,14 @@ class Container:
         singleton_owner: tuple[type | str, str | None] | None = None,
         typevar_map: dict[Any, Any] | None = None,
     ) -> list[ValidationError]:
-        errors: list[ValidationError] = []
-        constructor = cls.__init__  # type: ignore[misc]
-        if constructor is not object.__init__:
-            errors.extend(
-                self._validate_callable(
-                    constructor,
-                    source_key,
-                    path,
-                    skip_self=True,
-                    singleton_owner=singleton_owner,
-                    typevar_map=typevar_map,
-                )
-            )
-
-        for name, attr in _cached_injected_properties(cast(Any, cls)):
-            try:
-                type_hints = _cached_type_hints(attr)
-            except Exception as exc:
-                errors.append(
-                    ValidationError(
-                        source_key[0],
-                        source_key[1],
-                        f"Cannot read type hints for injected property '{name}': {exc}",
-                        code="missing_annotation",
-                        path=tuple(_describe_service(item[0]) for item in path),
-                    )
-                )
-                continue
-            dependency_type = type_hints.get("return")
-            if dependency_type is None:
-                errors.append(
-                    ValidationError(
-                        source_key[0],
-                        source_key[1],
-                        f"Injected property '{name}' has no return type annotation.",
-                        code="missing_annotation",
-                        path=tuple(_describe_service(item[0]) for item in path),
-                    )
-                )
-                continue
-            if typevar_map:
-                dependency_type = _substitute_typevars(dependency_type, typevar_map)
-            if _has_typevar(dependency_type):
-                continue
-            errors.extend(
-                self._validate_dependency(
-                    dependency_type,
-                    source_key,
-                    path,
-                    name,
-                    singleton_owner=singleton_owner,
-                )
-            )
-        return errors
+        return _validate_class_fn(
+            self,
+            cls,
+            source_key,
+            path,
+            singleton_owner=singleton_owner,
+            typevar_map=typevar_map,
+        )
 
     def _validate_callable(
         self,
@@ -1670,60 +1030,15 @@ class Container:
         singleton_owner: tuple[type | str, str | None] | None = None,
         typevar_map: dict[Any, Any] | None = None,
     ) -> list[ValidationError]:
-        errors: list[ValidationError] = []
-        try:
-            parameters = _get_parameters(func)
-        except Exception as exc:
-            return [
-                ValidationError(
-                    source_key[0],
-                    source_key[1],
-                    f"Cannot inspect dependencies: {exc}",
-                    code="invalid_registration",
-                    path=tuple(_describe_service(item[0]) for item in path),
-                )
-            ]
-        try:
-            type_hints = _get_type_hints(func)
-        except Exception:
-            type_hints = {}
-
-        for name, param in parameters:
-            if skip_self and name == "self":
-                continue
-            if param.annotation == inspect.Parameter.empty and name not in type_hints:
-                if name == "container":
-                    continue
-                errors.append(
-                    ValidationError(
-                        source_key[0],
-                        source_key[1],
-                        f"Missing type annotation for dependency '{name}'.",
-                        code="missing_annotation",
-                        path=tuple(_describe_service(item[0]) for item in path),
-                    )
-                )
-                continue
-            dependency_type = type_hints.get(name, param.annotation)
-            if isinstance(param.annotation, str):
-                raw_dependency_key = self._get_validation_key(param.annotation)
-                if raw_dependency_key in self._registrations:
-                    dependency_type = param.annotation
-            if typevar_map:
-                dependency_type = _substitute_typevars(dependency_type, typevar_map)
-            if _has_typevar(dependency_type):
-                continue
-            errors.extend(
-                self._validate_dependency(
-                    dependency_type,
-                    source_key,
-                    path,
-                    name,
-                    has_default=param.default != inspect.Parameter.empty,
-                    singleton_owner=singleton_owner,
-                )
-            )
-        return errors
+        return _validate_callable_fn(
+            self,
+            func,
+            source_key,
+            path,
+            skip_self=skip_self,
+            singleton_owner=singleton_owner,
+            typevar_map=typevar_map,
+        )
 
     def _validate_dependency(
         self,
@@ -1734,73 +1049,20 @@ class Container:
         has_default: bool = False,
         singleton_owner: tuple[type | str, str | None] | None = None,
     ) -> list[ValidationError]:
-        dependency_type, is_optional, dep_name = _normalize_dependency_type(
-            dependency_type
+        return _validate_dependency_fn(
+            self,
+            dependency_type,
+            source_key,
+            path,
+            dependency_name,
+            has_default=has_default,
+            singleton_owner=singleton_owner,
         )
-
-        base_key = self._get_validation_key(dependency_type, dep_name)
-        dependency_key = (base_key[0], dep_name)
-        registrations = self._lookup_registrations(dependency_key) or []
-        if not registrations:
-            collection_key = self._resolve_collection_key(dependency_type, dep_name)
-            if collection_key is not None:
-                dependency_key = collection_key
-                registrations = self._registrations.get(collection_key, [])
-        if not registrations:
-            lazy = _extract_lazy_factory(dependency_type)
-            if lazy is not None:
-                target_type, _is_async = lazy
-                return self._validate_dependency(
-                    target_type,
-                    source_key,
-                    path,
-                    dependency_name,
-                    has_default=has_default or is_optional,
-                    singleton_owner=singleton_owner,
-                )
-        if not registrations:
-            if is_optional or has_default:
-                return []
-            described = _describe_service(dependency_type)
-            if dep_name is not None:
-                described += f" named '{dep_name}'"
-            trail = self._describe_path(path, dependency_name)
-            hint = self._nearest_registration_hint(dependency_type)
-            return [
-                ValidationError(
-                    source_key[0],
-                    source_key[1],
-                    f"Dependency '{dependency_name}' is not registered: {described}.",
-                    detail=f"{trail}{hint}",
-                    code="missing_dependency",
-                    path=tuple(_describe_service(item[0]) for item in path),
-                )
-            ]
-
-        errors: list[ValidationError] = []
-        for registration in registrations:
-            errors.extend(
-                self._validate_registration(
-                    dependency_key,
-                    registration,
-                    path,
-                    singleton_owner=singleton_owner,
-                )
-            )
-        return errors
 
     def _get_validation_key(
         self, dependency_type: Any, name: str | None = None
     ) -> tuple[type | str, None]:
-        if isinstance(dependency_type, str):
-            for registered_service, registered_name in self._registrations:
-                if registered_name == name and (
-                    registered_service == dependency_type
-                    or getattr(registered_service, "__name__", None) == dependency_type
-                    or _format_generic_alias(registered_service) == dependency_type
-                ):
-                    return (registered_service, None)
-        return (dependency_type, None)
+        return _get_validation_key_fn(self, dependency_type, name)
 
     def _resolve_collection_key(
         self, dependency_type: Any, dep_name: str | None
@@ -1906,328 +1168,26 @@ class Container:
         registration: Registration,
         key: tuple[type | str, str | None],
     ) -> Callable[[Scope], Any] | None:
-        if self._trace_report is not None:
-            return None
-        if registration.fast_creator_version == self._version:
-            return registration.fast_creator
-
-        fast_creator = self._build_flat_creator(registration, key)
-        if fast_creator is None:
-            fast_creator = self._build_fast_creator(registration, key, set())
-        if fast_creator is None:
-            registration.fast_creator = None
-            registration.fast_creator_needs_scope = False
-        else:
-            registration.fast_creator, registration.fast_creator_needs_scope = (
-                fast_creator
-            )
-        registration.fast_creator_version = self._version
-        return registration.fast_creator
+        return _get_fast_creator_fn(self, registration, key)
 
     def _build_flat_creator(
         self,
         registration: Registration,
         key: tuple[type | str, str | None],
     ) -> tuple[Callable[[Any], Any], bool] | None:
-        """Compile a flat creator for a transient service graph.
-
-        Transient services are inlined into a single constructed expression;
-        shared singletons/instances are computed once (common-subexpression
-        elimination) and reused. This removes the per-resolve closure call for
-        every intermediate transient and the duplicate work for singletons used
-        more than once.
-
-        Singleton, scoped, and instance leaves reuse the existing nested-closure
-        creators (so caching, laziness, and invalidation are unchanged); only the
-        transient construction spine is flattened. Returns ``None`` for any graph
-        shape it cannot handle, so the caller falls back to the nested-closure
-        builder and then to the interpreted path. No service names, class names,
-        or user values are ever interpolated into generated source — only opaque
-        generated symbols bound in a private namespace.
-
-        The async counterpart, ``_build_async_flat_creator``, mirrors this logic
-        (bind/emit, transient inlining, singleton CSE). Keep changes to the two in
-        sync. The one deliberate difference: a transient with property injection is
-        rejected here (``raise _NotFlat``) but delegated to the interpreted path
-        there, because the async path can finish such a node without bailing the
-        whole graph.
-        """
-        if (
-            registration.kind != RegistrationType.SERVICE
-            or registration.lifestyle != LifeStyle.TRANSIENT
-        ):
-            return None
-
-        namespace: dict[str, Any] = {}
-        prelude: list[str] = []
-        shared: dict[Any, str] = {}
-        counter = [0]
-        needs_scope = [False]
-
-        def bind(obj: Any, prefix: str) -> str:
-            counter[0] += 1
-            sym = f"{prefix}{counter[0]}"
-            namespace[sym] = obj
-            return sym
-
-        def emit(
-            reg: Registration,
-            node_key: tuple[type | str, str | None],
-            path: frozenset[Any],
-        ) -> str:
-            if reg.kind == RegistrationType.INSTANCE:
-                if node_key in shared:
-                    return shared[node_key]
-                sym = bind(reg.instance, "c")
-                shared[node_key] = sym
-                return sym
-
-            if reg.kind != RegistrationType.SERVICE:
-                raise _NotFlat
-
-            cls = reg.implementation
-            if cls is None or node_key in path:
-                raise _NotFlat
-
-            plan = self._get_service_plan(reg)
-            if plan.property_dependencies:
-                raise _NotFlat
-
-            lifestyle = reg.lifestyle
-            if lifestyle in (LifeStyle.SINGLETON, LifeStyle.SCOPED):
-                if node_key in shared:
-                    return shared[node_key]
-                built = self._build_fast_creator(reg, node_key, set())
-                if built is None:
-                    raise _NotFlat
-                leaf_creator, leaf_needs_scope = built
-                # A singleton whose subgraph needs no scope is immutable until the
-                # next invalidation (which rebuilds this creator). Realize it once
-                # here and inline the instance as a constant, so the generated code
-                # constructs the transient spine with zero getter calls.
-                if lifestyle == LifeStyle.SINGLETON and not leaf_needs_scope:
-                    sym = bind(leaf_creator(None), "s")  # type: ignore[arg-type]
-                    shared[node_key] = sym
-                    return sym
-                if lifestyle == LifeStyle.SCOPED or leaf_needs_scope:
-                    needs_scope[0] = True
-                getter = bind(leaf_creator, "g")
-                counter[0] += 1
-                var = f"v{counter[0]}"
-                prelude.append(f"{var} = {getter}(scope)")
-                shared[node_key] = var
-                return var
-
-            # Transient: inline the constructor, recursing into dependencies.
-            child_path = path | {node_key}
-            child_exprs: list[str] = []
-            for dependency_plan in plan.dependencies:
-                if dependency_plan.inject_container:
-                    raise _NotFlat
-                if dependency_plan.dependency_type == inspect.Parameter.empty:
-                    raise _NotFlat
-                dependency_key = dependency_plan.dependency_key
-                if dependency_key is None:
-                    raise _NotFlat
-                dependency_regs = self._lookup_registrations(dependency_key)
-                if not dependency_regs:
-                    if dependency_plan.has_default:
-                        child_exprs.append(bind(dependency_plan.default, "d"))
-                        continue
-                    if dependency_plan.is_optional:
-                        child_exprs.append("None")
-                        continue
-                    raise _NotFlat
-                child_exprs.append(emit(dependency_regs[0], dependency_key, child_path))
-
-            cls_sym = bind(cls, "t")
-            return f"{cls_sym}({', '.join(child_exprs)})"
-
-        try:
-            root_expr = emit(registration, key, frozenset())
-        except _NotFlat:
-            return None
-
-        source_lines = ["def _flat(scope):"]
-        source_lines.extend(f"    {line}" for line in prelude)
-        source_lines.append(f"    return {root_expr}")
-        local: dict[str, Any] = {}
-        exec("\n".join(source_lines), namespace, local)
-        return local["_flat"], needs_scope[0]
+        return _build_flat_creator_fn(self, registration, key)
 
     def _get_async_creator(
         self, interface: type | str, name: str | None
     ) -> tuple[Callable[[Any], Any], bool] | None:
-        if self._trace_report is not None:
-            return None
-        # Cache under the bare interface for the common name=None case so the
-        # hot path does a direct dict lookup with no per-call tuple allocation.
-        cache_key: Any = interface if name is None else (interface, name)
-        cached = self._async_creators.get(cache_key, _MISSING)
-        if cached is not _MISSING:
-            return cached  # type: ignore[return-value]
-        reg_key = (interface, name)
-        registrations = self._lookup_registrations(reg_key)
-        result: tuple[Callable[[Any], Any], bool] | None = None
-        if registrations:
-            result = self._build_async_flat_creator(registrations[0], reg_key)
-        self._async_creators[cache_key] = result
-        return result
+        return _get_async_creator_fn(self, interface, name)
 
     def _build_async_flat_creator(
         self,
         registration: Registration,
         key: tuple[type | str, str | None],
     ) -> tuple[Callable[[Any], Any], bool] | None:
-        """Compile an ``async def`` creator that inlines the synchronous parts of
-        the graph and awaits only genuine async nodes.
-
-        Synchronous subgraphs reuse the compiled sync fast creator (no coroutine
-        per node); async factories and async resources are delegated to the
-        interpreted async path through a bound getter and awaited once. Returns
-        ``None`` for any shape it cannot flatten (cycles touching inlined nodes,
-        property injection on an inlined transient, container injection), so the
-        caller falls back to the fully interpreted async walk. As in the sync
-        builder, no user names or values are interpolated into generated source.
-
-        This mirrors ``_build_flat_creator``; keep the two in sync. Unlike the sync
-        builder it delegates a property-injected transient to the interpreted path
-        instead of rejecting the whole graph.
-        """
-        namespace: dict[str, Any] = {}
-        prelude: list[str] = []
-        shared: dict[Any, str] = {}
-        counter = [0]
-        needs_scope = [False]
-
-        def bind(obj: Any, prefix: str) -> str:
-            counter[0] += 1
-            sym = f"{prefix}{counter[0]}"
-            namespace[sym] = obj
-            return sym
-
-        def delegate(reg: Registration, node_key: tuple[type | str, str | None]) -> str:
-            lifestyle = reg.lifestyle
-            if reg.kind == RegistrationType.CONTEXT or lifestyle != LifeStyle.SINGLETON:
-                needs_scope[0] = True
-
-            def getter(
-                scope: Any, _reg: Registration = reg, _key: Any = node_key
-            ) -> Any:
-                return self._aget_instance_from_registration(_reg, scope, _key, set())
-
-            sym = bind(getter, "ag")
-            if lifestyle == LifeStyle.TRANSIENT:
-                return f"(await {sym}(scope))"
-            if node_key in shared:
-                return shared[node_key]
-            counter[0] += 1
-            var = f"v{counter[0]}"
-            # Cached singleton/scoped: check the cache synchronously and only
-            # create+await the getter coroutine on a miss. After warmup this is a
-            # plain dict lookup with no coroutine churn.
-            ms = bind(_MISSING, "m")
-            if lifestyle == LifeStyle.SINGLETON:
-                ik = bind(_instance_key(node_key, reg), "ik")
-                sg = bind(self._singletons.get, "sg")
-                prelude.append(f"{var} = {sg}({ik}, {ms})")
-                prelude.append(f"if {var} is {ms}:")
-                prelude.append(f"    {var} = await {sym}(scope)")
-            elif lifestyle == LifeStyle.SCOPED:
-                ik = bind(_instance_key(node_key, reg), "ik")
-                prelude.append(f"{var} = scope._scoped_instances.get({ik}, {ms})")
-                prelude.append(f"if {var} is {ms}:")
-                prelude.append(f"    {var} = await {sym}(scope)")
-            else:
-                prelude.append(f"{var} = await {sym}(scope)")
-            shared[node_key] = var
-            return var
-
-        def emit(
-            reg: Registration,
-            node_key: tuple[type | str, str | None],
-            path: frozenset[Any],
-        ) -> str:
-            if reg.kind == RegistrationType.INSTANCE:
-                if node_key in shared:
-                    return shared[node_key]
-                sym = bind(reg.instance, "c")
-                shared[node_key] = sym
-                return sym
-
-            built = self._build_fast_creator(reg, node_key, set())
-            if built is not None:
-                creator, leaf_needs_scope = built
-                # Realize a scope-free singleton once and inline it as a constant
-                # (same reasoning as the sync flat builder).
-                if reg.lifestyle == LifeStyle.SINGLETON and not leaf_needs_scope:
-                    if node_key in shared:
-                        return shared[node_key]
-                    sym = bind(creator(None), "s")  # type: ignore[arg-type]
-                    shared[node_key] = sym
-                    return sym
-                if leaf_needs_scope:
-                    needs_scope[0] = True
-                gsym = bind(creator, "g")
-                if reg.lifestyle == LifeStyle.TRANSIENT:
-                    return f"{gsym}(scope)"
-                if node_key in shared:
-                    return shared[node_key]
-                counter[0] += 1
-                var = f"v{counter[0]}"
-                prelude.append(f"{var} = {gsym}(scope)")
-                shared[node_key] = var
-                return var
-
-            # Async node. Inline a plain transient constructor; delegate factories,
-            # async resources, and cached (singleton/scoped) async services.
-            if reg.kind == RegistrationType.SERVICE and (
-                reg.lifestyle == LifeStyle.TRANSIENT
-            ):
-                cls = reg.implementation
-                if cls is None or node_key in path:
-                    raise _NotFlat
-                plan = self._get_service_plan(reg)
-                if plan.property_dependencies:
-                    return delegate(reg, node_key)
-                child_path = path | {node_key}
-                child_exprs: list[str] = []
-                for dependency_plan in plan.dependencies:
-                    if dependency_plan.inject_container:
-                        raise _NotFlat
-                    if dependency_plan.dependency_type == inspect.Parameter.empty:
-                        raise _NotFlat
-                    dependency_key = dependency_plan.dependency_key
-                    if dependency_key is None:
-                        raise _NotFlat
-                    dependency_regs = self._lookup_registrations(dependency_key)
-                    if not dependency_regs:
-                        if dependency_plan.has_default:
-                            child_exprs.append(bind(dependency_plan.default, "d"))
-                            continue
-                        if dependency_plan.is_optional:
-                            child_exprs.append("None")
-                            continue
-                        raise _NotFlat
-                    child_exprs.append(
-                        emit(dependency_regs[0], dependency_key, child_path)
-                    )
-                cls_sym = bind(cls, "t")
-                return f"{cls_sym}({', '.join(child_exprs)})"
-
-            return delegate(reg, node_key)
-
-        try:
-            root_expr = emit(registration, key, frozenset())
-        except _NotFlat:
-            return None
-
-        source_lines = ["async def _aflat(scope):"]
-        source_lines.extend(f"    {line}" for line in prelude)
-        source_lines.append(f"    return {root_expr}")
-        local: dict[str, Any] = {}
-        exec("\n".join(source_lines), namespace, local)
-        return local["_aflat"], needs_scope[0]
+        return _build_async_flat_creator_fn(self, registration, key)
 
     def _build_fast_creator(
         self,
@@ -2235,106 +1195,7 @@ class Container:
         key: tuple[type | str, str | None],
         path: set[tuple[type | str, str | None]],
     ) -> tuple[Callable[[Scope], Any], bool] | None:
-        if registration.kind == RegistrationType.INSTANCE:
-            instance = registration.instance
-            return lambda scope: instance, False
-
-        if registration.kind != RegistrationType.SERVICE:
-            return None
-
-        cls = registration.implementation
-        if cls is None or key in path:
-            return None
-
-        plan = self._get_service_plan(registration)
-        if plan.property_dependencies:
-            return None
-
-        path.add(key)
-        dependency_creators: list[Callable[[Scope], Any]] = []
-        needs_scope = registration.lifestyle == LifeStyle.SCOPED
-        try:
-            for dependency_plan in plan.dependencies:
-                if dependency_plan.inject_container:
-                    return None
-                if dependency_plan.dependency_type == inspect.Parameter.empty:
-                    return None
-
-                dependency_key = dependency_plan.dependency_key
-                if dependency_key is None:
-                    return None
-
-                registrations = self._lookup_registrations(dependency_key)
-                if not registrations:
-                    if dependency_plan.has_default:
-                        dependency_creators.append(
-                            _make_constant_creator(dependency_plan.default)
-                        )
-                        continue
-                    if dependency_plan.is_optional:
-                        dependency_creators.append(_none_creator)
-                        continue
-                    return None
-
-                dependency_creator = self._build_fast_creator(
-                    registrations[0], dependency_key, path
-                )
-                if dependency_creator is None:
-                    return None
-                creator, dependency_needs_scope = dependency_creator
-                needs_scope = needs_scope or dependency_needs_scope
-                dependency_creators.append(creator)
-        finally:
-            path.remove(key)
-
-        # A fast creator is only built when the whole subgraph below `cls` is
-        # statically known to be acyclic and fully registered (cycles make
-        # `_build_fast_creator` return None via the `key in path` guard above).
-        # The runtime cycle guard can therefore never fire on this path, so we
-        # use the unguarded raw creator and skip the per-resolve set churn.
-        create_raw = _make_fast_raw_creator(cls, dependency_creators)
-
-        if registration.lifestyle == LifeStyle.TRANSIENT:
-            return create_raw, needs_scope
-
-        instance_key = _instance_key(key, registration)
-        if registration.lifestyle == LifeStyle.SINGLETON:
-            sentinel = object()
-            cached_instance = [sentinel]
-            singletons = self._singletons
-            lock = self._singleton_lock
-
-            def create_singleton(scope: Scope) -> Any:
-                instance = cached_instance[0]
-                if instance is not sentinel:
-                    return instance
-                with lock:
-                    instance = cached_instance[0]
-                    if instance is not sentinel:
-                        return instance
-                    if instance_key in singletons:
-                        instance = singletons[instance_key]
-                        cached_instance[0] = instance
-                        return instance
-                    instance = create_raw(scope)
-                    singletons[instance_key] = instance
-                    cached_instance[0] = instance
-                    return instance
-
-            return create_singleton, needs_scope
-
-        if registration.lifestyle == LifeStyle.SCOPED:
-
-            def create_scoped(scope: Scope) -> Any:
-                if instance_key in scope._scoped_instances:
-                    return scope._scoped_instances[instance_key]
-                instance = create_raw(scope)
-                scope._scoped_instances[instance_key] = instance
-                return instance
-
-            return create_scoped, True
-
-        return None
+        return _build_fast_creator_fn(self, registration, key, path)
 
     def _get_or_create_singleton(
         self,
@@ -2648,10 +1509,9 @@ class Container:
             # Generator factory used as a resource: enter its context on the
             # singleton's container stack (closed by close()) or the scope's stack
             # (closed when the scope exits), so teardown runs after the yield.
-            cm = contextmanager(factory)(*args)
             if registration.lifestyle == LifeStyle.SINGLETON:
-                return self._get_sync_stack().enter_context(cm)
-            return scope._ensure_stack().enter_context(cm)
+                return self._get_sync_stack().enter_generator(factory(*args))
+            return scope._ensure_stack().enter_generator(factory(*args))
         return factory(*args)
 
     def _get_sync_stack(self) -> _ResilientSyncStack:
@@ -3039,13 +1899,11 @@ class Container:
             stack = (
                 self._get_async_stack() if singleton else scope._ensure_async_stack()
             )
-            cm = asynccontextmanager(factory)(*args)
-            return await stack.enter_async_context(cm)
+            return await stack.enter_async_generator(factory(*args))
         if registration.is_sync_resource:
-            sync_cm = contextmanager(factory)(*args)
             if singleton:
-                return self._get_sync_stack().enter_context(sync_cm)
-            return scope._ensure_async_stack().enter_context(sync_cm)
+                return self._get_sync_stack().enter_generator(factory(*args))
+            return scope._ensure_async_stack().enter_generator(factory(*args))
         if registration.is_async:
             return await factory(*args)
         return factory(*args)
@@ -3374,3 +2232,74 @@ class Container:
             provides=provides,
             allow_multiple=allow_multiple,
         )
+
+    def decorate(
+        self,
+        interface: Any,
+        decorator: Any,
+        *,
+        name: str | None = None,
+        lifestyle: str | None = None,
+    ) -> None:
+        """Wrap an existing registration for ``interface`` with ``decorator``.
+
+        ``decorator`` may be a class (e.g. ``CachedRepo(inner: Repo, cache: Cache)``)
+        or a sync/async factory function. Any parameter typed as ``interface``
+        receives the previously registered implementation; all other parameters
+        are resolved from the container normally. Repeated calls stack in order.
+        """
+        key: tuple[type | str, str | None] = (interface, name)
+        existing = self._registrations.get(key)
+        if not existing:
+            desc = _describe_service(interface)
+            if name is not None:
+                desc += f" named '{name}'"
+            raise ServiceNotRegisteredException(desc)
+
+        effective_lifestyle = lifestyle or existing[-1].lifestyle
+        if effective_lifestyle not in (
+            LifeStyle.TRANSIENT,
+            LifeStyle.SINGLETON,
+            LifeStyle.SCOPED,
+        ):
+            raise InvalidLifestyleException(effective_lifestyle)
+
+        self._decorate_counter += 1
+        inner_token = (
+            f"__injex_decorated__:{_describe_service(interface)}#{self._decorate_counter}"
+        )
+        inner_key: tuple[type | str, str | None] = (inner_token, None)
+        self._registrations[inner_key] = list(existing)
+
+        if isinstance(decorator, type) or isinstance(get_origin(decorator), type):
+            impl_cls, base_tv_map = _unwrap_generic_class(decorator)
+            tv_map = {**(base_tv_map or {}), interface: inner_token}
+            registration = Registration(
+                RegistrationType.SERVICE,
+                implementation=impl_cls,
+                lifestyle=effective_lifestyle,
+                typevar_map=tv_map,
+            )
+        elif callable(decorator):
+            registration = Registration(
+                RegistrationType.FACTORY,
+                factory=decorator,
+                lifestyle=effective_lifestyle,
+                typevar_map={interface: inner_token},
+            )
+            if inspect.isasyncgenfunction(decorator):
+                registration.is_async = True
+                registration.is_resource = True
+            elif inspect.iscoroutinefunction(decorator):
+                registration.is_async = True
+            elif inspect.isgeneratorfunction(decorator):
+                registration.is_sync_resource = True
+        else:
+            raise TypeError(
+                f"Decorator for {_describe_service(interface)} "
+                "must be a class or callable."
+            )
+
+        self._evict_singletons_affected_by(key)
+        self._registrations[key] = [registration]
+        self._invalidate_fast_creators()
