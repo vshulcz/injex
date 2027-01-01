@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="330" viewBox="0 0 840 330" role="img" aria-labelledby="title desc">
+  <title id="title">Injex Resolve Benchmark (Median µs/op)</title>
+  <desc id="desc">Median resolve time in microseconds per operation: manual wiring 0.266, Injex 0.333, dishka 0.786, Wireup same scope 0.872, Wireup scope/op 1.544, dependency-injector 1.709. Smaller is better.</desc>
+  <rect width="840" height="330" rx="18" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <text x="28" y="38" fill="#f0f6fc" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="18" font-weight="700">Service Graph Resolve Time (median µs/op · smaller is better)</text>
+  <text x="28" y="58" fill="#8b949e" font-family="Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="12">Python 3.13.5 · macOS arm64 · 6-service graph (2 singletons + 4 transients)</text>
+
+  <!-- Row 1: manual wiring -->
+  <text x="28" y="99" fill="#8b949e" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">manual wiring</text>
+  <rect x="210" y="84" width="76" height="22" rx="6" fill="#30363d"/>
+  <text x="296" y="100" fill="#8b949e" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">0.266 µs</text>
+
+  <!-- Row 2: Injex (highlighted) -->
+  <text x="28" y="139" fill="#75d6b3" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="14" font-weight="700">Injex (0 deps)</text>
+  <rect x="210" y="124" width="95" height="22" rx="6" fill="#75d6b3"/>
+  <text x="315" y="140" fill="#75d6b3" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13.5" font-weight="700">0.333 µs  (1.0x)</text>
+
+  <!-- Row 3: dishka -->
+  <text x="28" y="179" fill="#c9d1d9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">dishka</text>
+  <rect x="210" y="164" width="225" height="22" rx="6" fill="#58a6ff" fill-opacity="0.45"/>
+  <text x="445" y="180" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">0.786 µs  (2.4x)</text>
+
+  <!-- Row 4: Wireup same scope -->
+  <text x="28" y="219" fill="#c9d1d9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">Wireup (same scope)</text>
+  <rect x="210" y="204" width="250" height="22" rx="6" fill="#58a6ff" fill-opacity="0.45"/>
+  <text x="470" y="220" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">0.872 µs  (2.6x)</text>
+
+  <!-- Row 5: Wireup scope/op -->
+  <text x="28" y="259" fill="#c9d1d9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">Wireup (scope/op)</text>
+  <rect x="210" y="244" width="442" height="22" rx="6" fill="#58a6ff" fill-opacity="0.45"/>
+  <text x="662" y="260" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">1.544 µs  (4.6x)</text>
+
+  <!-- Row 6: dependency-injector -->
+  <text x="28" y="299" fill="#c9d1d9" font-family="Inter, ui-sans-serif, system-ui, sans-serif" font-size="13.5">dependency-injector</text>
+  <rect x="210" y="284" width="490" height="22" rx="6" fill="#58a6ff" fill-opacity="0.45"/>
+  <text x="710" y="300" fill="#c9d1d9" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">1.709 µs  (5.1x)</text>
+</svg>

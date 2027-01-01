@@ -198,6 +198,8 @@ Use `Injected[T]` consistently across web frameworks, CLIs, and background worke
 
 Injex compiles and caches a flat creator per service graph. On the project benchmark (singleton config + client, transient repository, email sender, audit log, and use-case; Python 3.13.5 / macOS arm64):
 
+![Injex Resolve Benchmark](https://raw.githubusercontent.com/vshulcz/injex/main/site/assets/benchmark-chart.svg)
+
 | Library | Median resolve time | vs Injex |
 | --- | ---: | ---: |
 | manual wiring | `0.266 µs/op` | 0.8x |
@@ -277,4 +279,4 @@ See [performance notes](https://github.com/vshulcz/injex/blob/main/docs/performa
 
 Contributions are welcome when they keep the API clean, tested, and dependency-free. See [CONTRIBUTING.md](https://github.com/vshulcz/injex/blob/main/CONTRIBUTING.md).
 
-Thanks to [Muhammad Saqib Atif](https://github.com/msaqibatifj), [mahek](https://github.com/mahek56), [oppnc](https://github.com/oppnc), [YuuGR1337](https://github.com/YuuGR1337), and [ankitaparasher04](https://github.com/ankitaparasher04) for improving Injex.
+Thanks to [Muhammad Saqib Atif](https://github.com/msaqibatifj), [mahek](https://github.com/mahek56), [oppnc](https://github.com/oppnc), [YuuGR1337](https://github.com/YuuGR1337), [ankitaparasher04](https://github.com/ankitaparasher04), and [SuNeK9](https://github.com/SuNeK9) for improving Injex.
